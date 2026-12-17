@@ -198,13 +198,22 @@ export interface ZahidMushafExperienceProps {
   initialPage?: number;
   initialThemeId?: ThemeId;
   className?: string;
+  embedded?: boolean;
 }
 
 export default function App({
   initialPage,
   initialThemeId,
   className = '',
+  embedded = false,
 }: ZahidMushafExperienceProps = {}) {
+  const isEmbeddedContainer = useMemo(() => {
+    if (embedded) return true;
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('embedded') === '1';
+    }
+    return false;
+  }, [embedded]);
   const isOnline = useOnlineStatus();
   const [settings, setSettings] = useState<MushafSettings>(() => {
     const base = loadStoredSettings();
@@ -1032,12 +1041,86 @@ export default function App({
     }));
   }, []);
 
+  const handleExportBackup = useCallback(() => {
+    const payload = {
+      app: 'zahid-mushaf',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      currentPage,
+      khatmah,
+      bookmarks,
+      settings,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `zahid-mushaf-backup-${getTodayDateStr()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [currentPage, khatmah, bookmarks, settings]);
+
+  const handleImportBackup = useCallback(
+    async (file: File): Promise<{ ok: boolean; message: string }> => {
+      try {
+        const text = await file.text();
+        const data = JSON.parse(text);
+        if (!data || typeof data !== 'object' || data.app !== 'zahid-mushaf') {
+          return {
+            ok: false,
+            message: 'الملف المحدد غير صالح كنسخة احتياطية لمصحف الزاهد.',
+          };
+        }
+        if (data.khatmah && Array.isArray(data.khatmah.pagesRead)) {
+          setKhatmah({
+            ...DEFAULT_KHATMAH,
+            ...data.khatmah,
+            todayDate: getTodayDateStr(),
+          });
+        }
+        if (Array.isArray(data.bookmarks)) {
+          setBookmarks(data.bookmarks);
+        }
+        if (data.settings && typeof data.settings === 'object') {
+          setSettings((prev) => ({
+            ...prev,
+            ...data.settings,
+            themeId: MUSHAF_THEMES[data.settings.themeId as ThemeId]
+              ? data.settings.themeId
+              : prev.themeId,
+          }));
+        }
+        if (
+          typeof data.currentPage === 'number' &&
+          data.currentPage >= 1 &&
+          data.currentPage <= 604
+        ) {
+          setCurrentPage(data.currentPage);
+        }
+        return {
+          ok: true,
+          message: 'تمت استعادة الختمة والعلامات والإعدادات بنجاح.',
+        };
+      } catch {
+        return {
+          ok: false,
+          message: 'تعذر قراءة الملف؛ يرجى اختيار ملف JSON صحيح.',
+        };
+      }
+    },
+    [],
+  );
+
   const currentSurahId = primaryPageData?.verses[0]?.surahId || 1;
   const singlePageMaxWidth = Math.round(760 * Math.max(0.85, settings.pageZoom));
 
   return (
     <div
-      className={`h-[100dvh] w-full max-w-full overflow-hidden flex flex-col transition-colors duration-300 ${className}`}
+      className={`${isEmbeddedContainer ? 'h-full min-h-[540px]' : 'h-[100dvh]'} w-full max-w-full overflow-hidden flex flex-col transition-colors duration-300 ${className}`}
       style={{
         backgroundColor: theme.canvasBg,
         color: theme.uiText,
@@ -1293,6 +1376,8 @@ export default function App({
           })
         }
         onResumePage={(p) => goToPage(p)}
+        onExportBackup={handleExportBackup}
+        onImportBackup={handleImportBackup}
       />
 
       {/* Mutashabihat Assistant Modal */}

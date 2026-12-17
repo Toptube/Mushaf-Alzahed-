@@ -1,14 +1,24 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Official King Fahd Complex Uthmanic Hafs Script (Quran Foundation CDN) */
+/* Official King Fahd Complex Uthmanic Hafs Script (Bundled locally for 100% offline support + CDN fallback) */
 @font-face {
   font-family: 'UthmanicHafs';
   src:
+    url('/fonts/UthmanicHafs1Ver18.woff2') format('woff2'),
     url('https://verses.quran.foundation/fonts/quran/hafs/uthmanic_hafs/UthmanicHafs1Ver18.woff2')
       format('woff2'),
     url('https://verses.quran.foundation/fonts/quran/hafs/uthmanic_hafs/UthmanicHafs1Ver18.ttf')
       format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Bundled Amiri Quran local fallback for immediate zero-latency offline display */
+@font-face {
+  font-family: 'Amiri Quran';
+  src: url('/fonts/AmiriQuran.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: swap;

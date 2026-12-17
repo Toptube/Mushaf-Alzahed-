@@ -3,11 +3,13 @@ import {
   Award,
   BookCheck,
   CheckCircle2,
+  Download,
   EyeOff,
   Flame,
   Play,
   Repeat,
   RotateCcw,
+  Upload,
   X,
 } from 'lucide-react';
 import { SURAHS, toArabicIndicDigits } from '../data/quranFallback';
@@ -33,6 +35,10 @@ interface HifzKhatmahModalProps {
   onChangeDailyGoal: (pages: number) => void;
   onResetKhatmah: () => void;
   onResumePage: (page: number) => void;
+  onExportBackup: () => void;
+  onImportBackup: (
+    file: File,
+  ) => Promise<{ ok: boolean; message: string }>;
 }
 
 export const HifzKhatmahModal: React.FC<HifzKhatmahModalProps> = ({
@@ -50,12 +56,18 @@ export const HifzKhatmahModal: React.FC<HifzKhatmahModalProps> = ({
   onChangeDailyGoal,
   onResetKhatmah,
   onResumePage,
+  onExportBackup,
+  onImportBackup,
 }) => {
   const [tab, setTab] = useState<'hifz' | 'khatmah'>('hifz');
   const [loopSurahId, setLoopSurahId] = useState<number>(currentSurahId);
   const [fromAyah, setFromAyah] = useState<number>(1);
   const [toAyah, setToAyah] = useState<number>(5);
   const [repeatCount, setRepeatCount] = useState<number>(3);
+  const [backupNotice, setBackupNotice] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   const selectedSurah = useMemo(
     () => SURAHS.find((s) => s.id === loopSurahId) || SURAHS[0],
@@ -487,6 +499,81 @@ export const HifzKhatmahModal: React.FC<HifzKhatmahModalProps> = ({
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>بدء خَتْمة جديدة (تصفير العداد)</span>
                 </button>
+              </section>
+
+              {/* JSON Backup & Restore (Khatmah + Bookmarks + Settings) */}
+              <section
+                className="p-3.5 rounded-xl border space-y-2.5"
+                style={{
+                  backgroundColor: theme.pageBg,
+                  borderColor: theme.surfaceBorder,
+                }}
+              >
+                <div className="text-xs font-bold" style={{ color: theme.accent }}>
+                  حفظ واستعادة بياناتك (نسخة احتياطية)
+                </div>
+                <p className="text-[11px]" style={{ color: theme.mutedText }}>
+                  احفظ تقدم الختمة والعلامات المرجعية وإعداداتك في ملف لاسترجاعها
+                  في أي وقت أو جهاز آخر.
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onExportBackup();
+                      setBackupNotice({
+                        ok: true,
+                        message: 'تم تنزيل ملف النسخة الاحتياطية بنجاح.',
+                      });
+                    }}
+                    className="py-2 px-2.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    style={{
+                      backgroundColor: theme.surfaceBg,
+                      borderColor: theme.goldAccent,
+                      color: theme.accent,
+                    }}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>تصدير ملف</span>
+                  </button>
+                  <label
+                    className="py-2 px-2.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    style={{
+                      backgroundColor: theme.surfaceBg,
+                      borderColor: theme.surfaceBorder,
+                      color: theme.uiText,
+                    }}
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>استعادة من ملف</span>
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        const result = await onImportBackup(file);
+                        setBackupNotice(result);
+                      }}
+                    />
+                  </label>
+                </div>
+                {backupNotice && (
+                  <div
+                    className="text-[11px] font-bold px-2.5 py-1.5 rounded-lg border"
+                    style={{
+                      borderColor: backupNotice.ok
+                        ? theme.accent
+                        : '#DC2626',
+                      color: backupNotice.ok ? theme.accent : '#DC2626',
+                      backgroundColor: theme.surfaceBg,
+                    }}
+                  >
+                    {backupNotice.message}
+                  </div>
+                )}
               </section>
             </>
           )}
