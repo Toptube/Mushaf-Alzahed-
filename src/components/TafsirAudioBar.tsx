@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Pause,
   Play,
   Repeat,
@@ -243,6 +245,8 @@ interface MiniAudioBarProps {
   onTogglePlay: () => void;
   onNextAyah: () => void;
   onPrevAyah: () => void;
+  onNextPage: () => void;
+  onPrevPage: () => void;
   onOpenAudioSettings: () => void;
   onClose: () => void;
 }
@@ -260,6 +264,8 @@ export const MiniAudioBar: React.FC<MiniAudioBarProps> = ({
   onTogglePlay,
   onNextAyah,
   onPrevAyah,
+  onNextPage,
+  onPrevPage,
   onOpenAudioSettings,
   onClose,
 }) => {
@@ -323,13 +329,13 @@ export const MiniAudioBar: React.FC<MiniAudioBarProps> = ({
           </button>
         </div>
 
-        {/* Ultra-compact Row 2: Speed | Prev | Play/Pause | Next | Repeat */}
-        <div className="flex items-center justify-between gap-2 mt-1.5 px-1">
+        {/* Ultra-compact Row 2: Speed | Page Prev · Ayah Prev · Play/Pause · Ayah Next · Page Next | Repeat */}
+        <div className="flex items-center justify-between gap-1.5 mt-1.5 px-0.5">
           <button
             type="button"
             onClick={onCycleSpeed}
             title="سرعة التلاوة"
-            className="px-2 py-0.5 rounded-full border text-[10px] font-bold tabular-nums cursor-pointer"
+            className="px-2 py-0.5 rounded-full border text-[10px] font-bold tabular-nums cursor-pointer shrink-0"
             style={{
               backgroundColor: theme.pageBg,
               borderColor: theme.goldAccent,
@@ -339,7 +345,21 @@ export const MiniAudioBar: React.FC<MiniAudioBarProps> = ({
             {playbackRate}x
           </button>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={onPrevPage}
+              title="الصفحة السابقة"
+              className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-transform hover:scale-105"
+              style={{
+                backgroundColor: theme.pageBg,
+                borderColor: theme.goldAccent,
+                color: theme.accent,
+              }}
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+
             <button
               type="button"
               onClick={onPrevAyah}
@@ -383,13 +403,27 @@ export const MiniAudioBar: React.FC<MiniAudioBarProps> = ({
             >
               <SkipBack className="w-3.5 h-3.5" />
             </button>
+
+            <button
+              type="button"
+              onClick={onNextPage}
+              title="الصفحة التالية"
+              className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-transform hover:scale-105"
+              style={{
+                backgroundColor: theme.pageBg,
+                borderColor: theme.goldAccent,
+                color: theme.accent,
+              }}
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
           </div>
 
           <button
             type="button"
             onClick={onToggleRepeat}
             title={repeatVerse ? 'إيقاف التكرار' : 'تكرار الآية'}
-            className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer"
+            className="w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer shrink-0"
             style={{
               backgroundColor: repeatVerse ? theme.accent : theme.pageBg,
               borderColor: repeatVerse ? theme.accent : theme.surfaceBorder,

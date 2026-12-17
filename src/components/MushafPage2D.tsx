@@ -42,6 +42,7 @@ interface MushafPage2DProps {
   bookmarkedKeys: Set<string>;
   bookSpineSide?: 'right' | 'left' | 'none';
   showControlsInFrame?: boolean;
+  hideFooterControls?: boolean;
   compact?: boolean;
   onSelectVerse: (verse: QuranVerse) => void;
   onDismissPopover: () => void;
@@ -146,6 +147,7 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
   bookmarkedKeys,
   bookSpineSide = 'none',
   showControlsInFrame = true,
+  hideFooterControls = false,
   compact = false,
   onSelectVerse,
   onDismissPopover,
@@ -876,6 +878,7 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
         pageZoom={settings.pageZoom}
         bookSpineSide={bookSpineSide}
         showControlsInFrame={showControlsInFrame}
+        hideFooterControls={hideFooterControls}
         onOpenSearch={onOpenSearch}
         onOpenJuz={onOpenJuz}
         onOpenMenu={onOpenMenu}

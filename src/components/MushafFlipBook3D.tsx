@@ -22,6 +22,7 @@ interface MushafFlipBook3DProps {
   playingVerseKey: string | null;
   popoverVerseKey: string | null;
   bookmarkedKeys: Set<string>;
+  hideFooterControls?: boolean;
   onSelectVerse: (verse: QuranVerse) => void;
   onDismissPopover: () => void;
   onOpenTafsir: (verse: QuranVerse) => void;
@@ -58,6 +59,7 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
   playingVerseKey,
   popoverVerseKey,
   bookmarkedKeys,
+  hideFooterControls = false,
   onSelectVerse,
   onDismissPopover,
   onOpenTafsir,
@@ -395,6 +397,7 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
                 popoverVerseKey={popoverVerseKey}
                 bookmarkedKeys={bookmarkedKeys}
                 bookSpineSide="right"
+                hideFooterControls={hideFooterControls}
                 onSelectVerse={onSelectVerse}
                 onDismissPopover={onDismissPopover}
                 onOpenTafsir={onOpenTafsir}
@@ -444,6 +447,7 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
                 popoverVerseKey={popoverVerseKey}
                 bookmarkedKeys={bookmarkedKeys}
                 bookSpineSide="left"
+                hideFooterControls={hideFooterControls}
                 onSelectVerse={onSelectVerse}
                 onDismissPopover={onDismissPopover}
                 onOpenTafsir={onOpenTafsir}
@@ -607,8 +611,8 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
         </div>
       </div>
 
-      {/* Discrete Under-Book Spread Quick Flip Bar */}
-      {!settings.pureFocusMode && (
+      {/* Discrete Under-Book Spread Quick Flip Bar (hidden during audio bar playback) */}
+      {!settings.pureFocusMode && !hideFooterControls && (
         <div className="mt-2.5 flex flex-wrap items-center justify-center gap-3 text-xs">
           <button
             type="button"

@@ -741,6 +741,7 @@ export default function App() {
             playingVerseKey={playingVerse?.verseKey || null}
             popoverVerseKey={popoverVerseKey}
             bookmarkedKeys={bookmarkedKeys}
+            hideFooterControls={audioBarOpen}
             onSelectVerse={handleSelectVerse}
             onDismissPopover={() => setPopoverVerseKey(null)}
             onOpenTafsir={handleOpenTafsir}
@@ -771,6 +772,7 @@ export default function App() {
                 playingVerseKey={playingVerse?.verseKey || null}
                 popoverVerseKey={popoverVerseKey}
                 bookmarkedKeys={bookmarkedKeys}
+                hideFooterControls={audioBarOpen}
                 onSelectVerse={handleSelectVerse}
                 onDismissPopover={() => setPopoverVerseKey(null)}
                 onOpenTafsir={handleOpenTafsir}
@@ -806,6 +808,8 @@ export default function App() {
         onTogglePlay={handleTogglePlay}
         onNextAyah={handleNextAyah}
         onPrevAyah={handlePrevAyah}
+        onNextPage={handleNextPage}
+        onPrevPage={handlePrevPage}
         onOpenAudioSettings={() => {
           setDrawerInitialTab('appearance');
           setDrawerOpen(true);

@@ -26,6 +26,7 @@ interface MushafPageFrameProps {
   pageZoom?: number;
   bookSpineSide?: 'right' | 'left' | 'none';
   showControlsInFrame?: boolean;
+  hideFooterControls?: boolean;
   onOpenSearch?: () => void;
   onOpenJuz?: () => void;
   onOpenMenu?: () => void;
@@ -240,6 +241,7 @@ export const MushafPageFrame: React.FC<MushafPageFrameProps> = ({
   pageZoom = 1,
   bookSpineSide = 'none',
   showControlsInFrame = true,
+  hideFooterControls = false,
   onOpenSearch,
   onOpenJuz,
   onOpenMenu,
@@ -476,8 +478,8 @@ export const MushafPageFrame: React.FC<MushafPageFrameProps> = ({
         </div>
       </div>
 
-      {/* Bottom Ornamental Bar Embedded in Frame */}
-      {showControlsInFrame && (
+      {/* Bottom Ornamental Bar Embedded in Frame (hidden while audio player bar is active) */}
+      {showControlsInFrame && !hideFooterControls && (
         <div className="relative z-10 shrink-0 pt-1.5 px-0.5 flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1">
             {onPrevPage && (
