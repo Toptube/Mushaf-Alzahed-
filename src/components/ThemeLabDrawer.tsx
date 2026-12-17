@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import {
+  Award,
   BookOpen,
   Check,
   Eye,
+  HardDrive,
   Heart,
   Info,
   Layers,
@@ -27,18 +29,24 @@ import {
   LayoutStyle,
   MushafSettings,
   MushafTheme,
+  OfflineConfig,
   ScriptType,
   ThemeId,
   ViewMode,
 } from '../types/mushaf';
+import { OfflineManagerSection } from './OfflineManagerSection';
 
 interface ThemeLabDrawerProps {
   open: boolean;
-  initialTab?: 'appearance' | 'fonts' | 'audio';
+  initialTab?: 'appearance' | 'fonts' | 'audio' | 'offline';
   onClose: () => void;
   settings: MushafSettings;
   theme: MushafTheme;
+  currentPage: number;
+  offlineConfig: OfflineConfig;
   onUpdate: (partial: Partial<MushafSettings>) => void;
+  onUpdateOfflineConfig: (next: OfflineConfig) => void;
+  onOpenHifzKhatmah: () => void;
   onOpenAbout: () => void;
 }
 
@@ -48,10 +56,16 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
   onClose,
   settings,
   theme,
+  currentPage,
+  offlineConfig,
   onUpdate,
+  onUpdateOfflineConfig,
+  onOpenHifzKhatmah,
   onOpenAbout,
 }) => {
-  const [tab, setTab] = useState<'appearance' | 'fonts' | 'audio'>(initialTab);
+  const [tab, setTab] = useState<'appearance' | 'fonts' | 'audio' | 'offline'>(
+    initialTab,
+  );
   const [themeFilter, setThemeFilter] = useState<'all' | 'light' | 'dark'>('all');
 
   React.useEffect(() => {
@@ -60,7 +74,11 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
 
   if (!open) return null;
 
+  const enabledThemeIds = offlineConfig.enabledThemeIds;
   const allThemes = Object.values(MUSHAF_THEMES).filter((t) => {
+    const isEnabled =
+      enabledThemeIds.includes(t.id) || t.id === settings.themeId;
+    if (!isEnabled) return false;
     if (themeFilter === 'light') return !t.isDark;
     if (themeFilter === 'dark') return t.isDark;
     return true;
@@ -153,9 +171,9 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
           </div>
         </div>
 
-        {/* Clean 3-Tab Switcher (Concise Labels - Zero Truncation) */}
+        {/* Clean 4-Tab Switcher (Concise Labels - Zero Truncation) */}
         <div
-          className="px-4 py-2 border-b grid grid-cols-3 gap-1.5 shrink-0"
+          className="px-3 py-2 border-b grid grid-cols-4 gap-1 shrink-0"
           style={{
             borderColor: theme.surfaceBorder,
             backgroundColor: theme.pageBg,
@@ -166,6 +184,7 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
               { id: 'appearance', label: 'المظهر', icon: Palette },
               { id: 'fonts', label: 'الخطوط', icon: Type },
               { id: 'audio', label: 'القراء', icon: Volume2 },
+              { id: 'offline', label: 'أوفلاين', icon: HardDrive },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -175,7 +194,7 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className="py-1.5 px-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                className="py-1.5 px-1.5 rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
                 style={{
                   backgroundColor: active ? theme.accent : 'transparent',
                   color: active ? theme.pageBg : theme.mutedText,
@@ -257,7 +276,28 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
                 </div>
               </section>
 
-              {/* Architectural Themes (12 Themes with Light/Dark Filter) */}
+              {/* Hifz & Khatmah Quick Access Card */}
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenHifzKhatmah();
+                }}
+                className="w-full p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs font-bold cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: theme.ayahHighlight,
+                  borderColor: theme.goldAccent,
+                  color: theme.accent,
+                }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Award className="w-4 h-4 shrink-0" style={{ color: theme.goldAccent }} />
+                  <span>التحفيظ وتكرار المقطع والورد اليومي</span>
+                </span>
+                <span className="text-[10px] opacity-80">فتح</span>
+              </button>
+
+              {/* Architectural Themes (Filtered by Enabled Themes + Light/Dark) */}
               <section>
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <h3
@@ -265,7 +305,7 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
                     style={{ color: theme.accent }}
                   >
                     <Palette className="w-3.5 h-3.5" />
-                    <span>السمات الكاملة (١٢ سمة)</span>
+                    <span>السمات الكاملة</span>
                   </h3>
                   <div className="flex items-center gap-1 text-[10px] font-bold">
                     {(
@@ -862,6 +902,19 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
                 <Info className="w-3.5 h-3.5 opacity-80" />
               </button>
             </>
+          )}
+
+          {tab === 'offline' && (
+            <OfflineManagerSection
+              theme={theme}
+              currentPage={currentPage}
+              offlineConfig={offlineConfig}
+              onUpdateOfflineConfig={onUpdateOfflineConfig}
+              onOpenHifzKhatmah={() => {
+                onClose();
+                onOpenHifzKhatmah();
+              }}
+            />
           )}
         </div>
 

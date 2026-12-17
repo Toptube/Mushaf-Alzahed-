@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Award,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -16,7 +17,7 @@ import {
 import { SURAHS, toArabicIndicDigits } from '../data/quranFallback';
 import { RECITERS } from '../data/themes';
 import { fetchAyahTafsir, TafsirSourceId } from '../services/quranApi';
-import { MushafTheme, QuranVerse } from '../types/mushaf';
+import { AudioLoopRange, MushafTheme, QuranVerse } from '../types/mushaf';
 
 interface TafsirBottomSheetProps {
   open: boolean;
@@ -133,7 +134,7 @@ export const TafsirBottomSheet: React.FC<TafsirBottomSheetProps> = ({
         </div>
 
         <div
-          className="px-4 py-2 grid grid-cols-3 gap-1.5 border-b"
+          className="px-3 py-2 flex flex-wrap items-center justify-center gap-1.5 border-b"
           style={{ borderColor: theme.surfaceBorder, backgroundColor: theme.pageBg }}
         >
           {(
@@ -141,6 +142,8 @@ export const TafsirBottomSheet: React.FC<TafsirBottomSheetProps> = ({
               { id: 'ar.muyassar', label: 'الميسر' },
               { id: 'ar.jalalayn', label: 'الجلالين' },
               { id: 'ar.baghawi', label: 'البغوي' },
+              { id: 'ar.qurtubi', label: 'أسباب النزول والقرطبي' },
+              { id: 'ar.waseet', label: 'الوسيط' },
             ] as { id: TafsirSourceId; label: string }[]
           ).map((ed) => {
             const active = tafsirEdition === ed.id;
@@ -149,7 +152,7 @@ export const TafsirBottomSheet: React.FC<TafsirBottomSheetProps> = ({
                 key={ed.id}
                 type="button"
                 onClick={() => setTafsirEdition(ed.id)}
-                className="px-2 py-1 rounded-full text-xs font-bold border inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                className="px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-bold border inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
                 style={{
                   backgroundColor: active ? theme.accent : theme.surfaceBg,
                   color: active ? theme.pageBg : theme.uiText,
@@ -239,6 +242,9 @@ interface MiniAudioBarProps {
   reciterId: string;
   playbackRate: number;
   repeatVerse: boolean;
+  audioLoop?: AudioLoopRange | null;
+  onClearLoop?: () => void;
+  onOpenHifzKhatmah?: () => void;
   onChangeReciter: (id: string) => void;
   onCycleSpeed: () => void;
   onToggleRepeat: () => void;
@@ -258,6 +264,9 @@ export const MiniAudioBar: React.FC<MiniAudioBarProps> = ({
   reciterId,
   playbackRate,
   repeatVerse,
+  audioLoop,
+  onClearLoop,
+  onOpenHifzKhatmah,
   onChangeReciter,
   onCycleSpeed,
   onToggleRepeat,
@@ -281,8 +290,37 @@ export const MiniAudioBar: React.FC<MiniAudioBarProps> = ({
           color: theme.uiText,
         }}
       >
-        {/* Ultra-compact Row 1: Close | Reciter Select | Settings */}
-        <div className="flex items-center justify-between gap-2">
+        {audioLoop && (
+          <div
+            className="mb-1 px-2.5 py-0.5 rounded-lg border flex items-center justify-between gap-2 text-[10px] font-bold"
+            style={{
+              backgroundColor: theme.ayahHighlight,
+              borderColor: theme.goldAccent,
+              color: theme.accent,
+            }}
+          >
+            <span className="truncate">
+              تكرار المقطع: {audioLoop.fromVerseKey} ← {audioLoop.toVerseKey} (
+              {audioLoop.repeatCount === 0
+                ? 'مفتوح ∞'
+                : `${toArabicIndicDigits(audioLoop.repeatCount)}×`}
+              )
+            </span>
+            {onClearLoop && (
+              <button
+                type="button"
+                onClick={onClearLoop}
+                aria-label="إيقاف تكرار المقطع"
+                className="cursor-pointer shrink-0"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Ultra-compact Row 1: Close | Reciter Select | Hifz + Settings */}
+        <div className="flex items-center justify-between gap-1.5">
           <button
             type="button"
             onClick={onClose}
@@ -314,19 +352,36 @@ export const MiniAudioBar: React.FC<MiniAudioBarProps> = ({
             ))}
           </select>
 
-          <button
-            type="button"
-            onClick={onOpenAudioSettings}
-            title="الإعدادات والسمات والقراء"
-            className="w-6 h-6 rounded-full border flex items-center justify-center shrink-0 cursor-pointer"
-            style={{
-              backgroundColor: theme.pageBg,
-              borderColor: theme.surfaceBorder,
-              color: theme.accent,
-            }}
-          >
-            <Settings className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {onOpenHifzKhatmah && (
+              <button
+                type="button"
+                onClick={onOpenHifzKhatmah}
+                title="التحفيظ وتكرار المقطع والختمة"
+                className="w-6 h-6 rounded-full border flex items-center justify-center cursor-pointer"
+                style={{
+                  backgroundColor: theme.pageBg,
+                  borderColor: theme.surfaceBorder,
+                  color: theme.goldAccent,
+                }}
+              >
+                <Award className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenAudioSettings}
+              title="الإعدادات والسمات والقراء"
+              className="w-6 h-6 rounded-full border flex items-center justify-center cursor-pointer"
+              style={{
+                backgroundColor: theme.pageBg,
+                borderColor: theme.surfaceBorder,
+                color: theme.accent,
+              }}
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         {/* Ultra-compact Row 2: Speed | Page Prev · Ayah Prev · Play/Pause · Ayah Next · Page Next | Repeat */}

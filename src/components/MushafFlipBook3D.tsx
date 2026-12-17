@@ -16,6 +16,7 @@ interface MushafFlipBook3DProps {
   leftPageData: MushafPageData | null;
   rightPageNumber: number;
   leftPageNumber: number | null;
+  isDesktopSpread: boolean;
   theme: MushafTheme;
   settings: MushafSettings;
   activeVerseKey: string | null;
@@ -33,6 +34,8 @@ interface MushafFlipBook3DProps {
   onOpenSearch?: () => void;
   onOpenJuz?: () => void;
   onOpenMenu?: () => void;
+  onOpenHifzKhatmah?: () => void;
+  onDisableHifz?: () => void;
   onToggleFocus?: () => void;
   onZoomIn?: () => void;
   onZoomOut?: () => void;
@@ -53,6 +56,7 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
   leftPageData,
   rightPageNumber,
   leftPageNumber,
+  isDesktopSpread,
   theme,
   settings,
   activeVerseKey,
@@ -70,6 +74,8 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
   onOpenSearch,
   onOpenJuz,
   onOpenMenu,
+  onOpenHifzKhatmah,
+  onDisableHifz,
   onToggleFocus,
   onZoomIn,
   onZoomOut,
@@ -146,8 +152,32 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
     [settings.pageFlipSound],
   );
 
+  const hasNext = isDesktopSpread
+    ? Boolean(leftPageNumber && leftPageNumber < 604)
+    : rightPageNumber < 604;
+
   const triggerNextTurn = useCallback(async () => {
-    if (flip.active || !leftPageNumber || leftPageNumber >= 604) return;
+    if (flip.active || !hasNext) return;
+
+    if (!isDesktopSpread) {
+      const nextNum = Math.min(604, rightPageNumber + 1);
+      try {
+        const nextData = await fetchMushafPage(nextNum);
+        animateFlipTo(
+          'next',
+          0,
+          1,
+          rightPageData,
+          nextData,
+          nextData,
+          onNextSpread,
+        );
+      } catch {
+        onNextSpread();
+      }
+      return;
+    }
+
     const nextRightNum = Math.min(604, rightPageNumber + 2);
     const nextLeftNum = nextRightNum + 1 <= 604 ? nextRightNum + 1 : null;
 
@@ -174,8 +204,10 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
     );
   }, [
     flip.active,
-    leftPageNumber,
+    hasNext,
+    isDesktopSpread,
     rightPageNumber,
+    rightPageData,
     leftPageData,
     animateFlipTo,
     onNextSpread,
@@ -183,6 +215,26 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
 
   const triggerPrevTurn = useCallback(async () => {
     if (flip.active || rightPageNumber <= 1) return;
+
+    if (!isDesktopSpread) {
+      const prevNum = Math.max(1, rightPageNumber - 1);
+      try {
+        const prevData = await fetchMushafPage(prevNum);
+        animateFlipTo(
+          'prev',
+          0,
+          1,
+          rightPageData,
+          prevData,
+          prevData,
+          onPrevSpread,
+        );
+      } catch {
+        onPrevSpread();
+      }
+      return;
+    }
+
     const prevRightNum = Math.max(1, rightPageNumber - 2);
     const prevLeftNum = prevRightNum + 1;
 
@@ -209,6 +261,7 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
     );
   }, [
     flip.active,
+    isDesktopSpread,
     rightPageNumber,
     rightPageData,
     animateFlipTo,
@@ -220,12 +273,15 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
     direction: 'next' | 'prev',
   ) => {
     if (flip.active) return;
-    if (direction === 'next' && (!leftPageNumber || leftPageNumber >= 604)) return;
+    if (direction === 'next' && !hasNext) return;
     if (direction === 'prev' && rightPageNumber <= 1) return;
 
     const bookEl = bookRef.current;
     if (!bookEl) return;
-    const halfWidth = Math.max(220, bookEl.clientWidth / 2);
+    const halfWidth = Math.max(
+      200,
+      isDesktopSpread ? bookEl.clientWidth / 2 : bookEl.clientWidth,
+    );
 
     dragMetaRef.current = {
       startX: e.clientX,
@@ -233,6 +289,25 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
       width: halfWidth,
       active: true,
     };
+
+    if (!isDesktopSpread) {
+      const targetNum =
+        direction === 'next'
+          ? Math.min(604, rightPageNumber + 1)
+          : Math.max(1, rightPageNumber - 1);
+      const targetData = await fetchMushafPage(targetNum).catch(() => null);
+      if (!dragMetaRef.current?.active) return;
+      setFlip({
+        active: true,
+        direction,
+        progress: 0.04,
+        isDragging: true,
+        departingPage: rightPageData,
+        arrivingPage: targetData,
+        revealedPage: targetData,
+      });
+      return;
+    }
 
     if (direction === 'next') {
       const nextRightNum = Math.min(604, rightPageNumber + 2);
@@ -328,7 +403,9 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
   const curlIntensity = Math.sin(flip.progress * Math.PI);
 
   const displayedRightPage =
-    flip.active && flip.direction === 'prev' && flip.revealedPage
+    flip.active &&
+    ((isDesktopSpread && flip.direction === 'prev') || !isDesktopSpread) &&
+    flip.revealedPage
       ? flip.revealedPage
       : rightPageData;
 
@@ -406,6 +483,8 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
                 onOpenSearch={onOpenSearch}
                 onOpenJuz={onOpenJuz}
                 onOpenMenu={onOpenMenu}
+                onOpenHifzKhatmah={onOpenHifzKhatmah}
+                onDisableHifz={onDisableHifz}
                 onPrevPage={triggerPrevTurn}
                 onNextPage={triggerNextTurn}
                 onToggleFocus={onToggleFocus}
@@ -421,7 +500,7 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
                 onPointerDown={(e) => startEdgeDrag(e, 'prev')}
                 onClick={triggerPrevTurn}
                 title="اسحب أو انقر للصفحة السابقة"
-                className="hidden lg:flex absolute top-12 bottom-12 right-0 w-9 z-30 items-center justify-center opacity-0 hover:opacity-100 transition-opacity cursor-w-resize"
+                className="flex absolute top-14 bottom-14 right-0 w-7 lg:w-9 z-30 items-center justify-center opacity-0 hover:opacity-100 transition-opacity cursor-w-resize"
                 style={{
                   background:
                     'linear-gradient(to left, rgba(201,167,78,0.18), transparent)',
@@ -433,9 +512,28 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
                 />
               </button>
             )}
+
+            {!isDesktopSpread && hasNext && (
+              <button
+                type="button"
+                onPointerDown={(e) => startEdgeDrag(e, 'next')}
+                onClick={triggerNextTurn}
+                title="اسحب أو انقر للصفحة التالية"
+                className="flex lg:hidden absolute top-14 bottom-14 left-0 w-7 z-30 items-center justify-center opacity-0 hover:opacity-100 transition-opacity cursor-e-resize"
+                style={{
+                  background:
+                    'linear-gradient(to right, rgba(201,167,78,0.18), transparent)',
+                }}
+              >
+                <ChevronLeft
+                  className="w-5 h-5"
+                  style={{ color: theme.goldAccent }}
+                />
+              </button>
+            )}
           </div>
 
-          {/* LEFT PAGE SLOT (Even Page in RTL) */}
+          {/* LEFT PAGE SLOT (Even Page in RTL - Desktop Only) */}
           <div className="relative min-w-0 h-full min-h-0 hidden lg:block">
             {displayedLeftPage ? (
               <MushafPage2D
@@ -456,6 +554,8 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
                 onOpenSearch={onOpenSearch}
                 onOpenJuz={onOpenJuz}
                 onOpenMenu={onOpenMenu}
+                onOpenHifzKhatmah={onOpenHifzKhatmah}
+                onDisableHifz={onDisableHifz}
                 onPrevPage={triggerPrevTurn}
                 onNextPage={triggerNextTurn}
                 onToggleFocus={onToggleFocus}
@@ -508,14 +608,22 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
             }}
           />
 
-          {/* ANIMATED 3D FLIPPING PAGE LEAF */}
+          {/* ANIMATED 3D FLIPPING PAGE LEAF (Desktop Spread + Mobile Single Page) */}
           {flip.active && (
             <div
-              className="hidden lg:block pointer-events-none absolute top-0 bottom-0 z-40"
+              className="pointer-events-none absolute top-0 bottom-0 z-40"
               style={{
-                width: '50%',
-                right: flip.direction === 'prev' ? '0%' : undefined,
-                left: flip.direction === 'next' ? '0%' : undefined,
+                width: isDesktopSpread ? '50%' : '100%',
+                right: isDesktopSpread
+                  ? flip.direction === 'prev'
+                    ? '0%'
+                    : undefined
+                  : '0%',
+                left: isDesktopSpread
+                  ? flip.direction === 'next'
+                    ? '0%'
+                    : undefined
+                  : '0%',
                 transformOrigin:
                   flip.direction === 'next' ? 'right center' : 'left center',
                 transformStyle: 'preserve-3d',
@@ -633,7 +741,7 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
             className="px-2 py-1 font-semibold tabular-nums"
             style={{ color: theme.accent }}
           >
-            {leftPageNumber
+            {isDesktopSpread && leftPageNumber
               ? `${toArabicIndicDigits(rightPageNumber)} – ${toArabicIndicDigits(leftPageNumber)} / ٦٠٤`
               : `${toArabicIndicDigits(rightPageNumber)} / ٦٠٤`}
           </span>
@@ -641,7 +749,7 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
           <button
             type="button"
             onClick={triggerNextTurn}
-            disabled={!leftPageNumber || leftPageNumber >= 604 || flip.active}
+            disabled={!hasNext || flip.active}
             className="px-3.5 py-1.5 rounded-full border font-semibold inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
             style={{
               backgroundColor: theme.surfaceBg,

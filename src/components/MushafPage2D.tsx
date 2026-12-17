@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
   Bookmark,
   BookOpen,
   Check,
   Copy,
+  EyeOff,
   FileText,
   Play,
   Settings,
@@ -52,6 +54,8 @@ interface MushafPage2DProps {
   onOpenSearch?: () => void;
   onOpenJuz?: () => void;
   onOpenMenu?: () => void;
+  onOpenHifzKhatmah?: () => void;
+  onDisableHifz?: () => void;
   onPrevPage?: () => void;
   onNextPage?: () => void;
   onToggleFocus?: () => void;
@@ -157,6 +161,8 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
   onOpenSearch,
   onOpenJuz,
   onOpenMenu,
+  onOpenHifzKhatmah,
+  onDisableHifz,
   onPrevPage,
   onNextPage,
   onToggleFocus,
@@ -167,6 +173,21 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
   const [hoveredWord, setHoveredWord] = useState<QuranWord | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [imlaeiVerse, setImlaeiVerse] = useState<QuranVerse | null>(null);
+  const [revealedKeys, setRevealedKeys] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    setRevealedKeys(new Set());
+  }, [pageData.pageNumber, settings.hifzMode]);
+
+  const toggleRevealVerse = (verseKey: string) => {
+    if (settings.hifzMode === 'off') return;
+    setRevealedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(verseKey)) next.delete(verseKey);
+      else next.add(verseKey);
+      return next;
+    });
+  };
 
   // Track viewport size so default font fits Phone / Tablet / Desktop smoothly
   const [vpSize, setVpSize] = useState<{ w: number; h: number }>(() =>
@@ -266,6 +287,10 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
       }
       lastTapRef.current = { key: verse.verseKey, time: now };
     }
+
+    if (settings.hifzMode !== 'off') {
+      toggleRevealVerse(verse.verseKey);
+    }
   };
 
   const handleVerseDoubleClick = (
@@ -362,6 +387,44 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
   };
 
   const renderVerseText = (verse: QuranVerse) => {
+    const isVerseMasked =
+      settings.hifzMode !== 'off' && !revealedKeys.has(verse.verseKey);
+
+    if (isVerseMasked) {
+      const rawText =
+        settings.scriptType === 'imlaei'
+          ? stripEndDigits(verse.textImlaei)
+          : settings.scriptType === 'indopak'
+            ? stripEndDigits(verse.textIndopak)
+            : stripEndDigits(verse.textUthmani);
+      const wordsArr = rawText.split(/\s+/).filter(Boolean);
+      return (
+        <>
+          {wordsArr.map((w, idx) => {
+            const hide =
+              settings.hifzMode === 'hide-all' ||
+              (settings.hifzMode === 'hide-ending' && idx >= 2);
+            return (
+              <span
+                key={`${verse.verseKey}-mask-${idx}`}
+                className="transition-all duration-200"
+                style={
+                  hide
+                    ? {
+                        filter: 'blur(6px)',
+                        opacity: 0.3,
+                      }
+                    : undefined
+                }
+              >
+                {w}{' '}
+              </span>
+            );
+          })}
+        </>
+      );
+    }
+
     if (settings.scriptType === 'tajweed' && verse.textTajweed) {
       const segments = parseTajweedMarkup(verse.textTajweed);
       return (
@@ -544,6 +607,14 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
                     word.position === nonEndWords.length &&
                     !verse.words.some((w) => w.charTypeName === 'end');
 
+                  const isVerseMasked =
+                    settings.hifzMode !== 'off' &&
+                    !revealedKeys.has(verse.verseKey);
+                  const isWordHidden =
+                    isVerseMasked &&
+                    (settings.hifzMode === 'hide-all' ||
+                      (settings.hifzMode === 'hide-ending' && word.position >= 3));
+
                   return (
                     <React.Fragment
                       key={`w-${verse.verseKey}-${word.position}-${idx}`}
@@ -564,6 +635,8 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
                         }
                         className="cursor-pointer rounded-md px-[2px] transition-all duration-200 select-none sm:select-text"
                         style={{
+                          filter: isWordHidden ? 'blur(6px)' : 'none',
+                          opacity: isWordHidden ? 0.3 : 1,
                           backgroundColor: isHovered
                             ? theme.wordHighlight
                             : isActive
@@ -726,6 +799,7 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
                     <div
                       key={verse.verseKey}
                       data-verse-key={verse.verseKey}
+                      onClick={() => toggleRevealVerse(verse.verseKey)}
                       onDoubleClick={(e) => handleVerseDoubleClick(e, verse)}
                       className="py-3.5 px-2.5 sm:px-3.5 rounded-lg cursor-pointer transition-all duration-200 w-full max-w-full overflow-hidden"
                       style={{
@@ -889,6 +963,44 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
         onZoomOut={onZoomOut}
         compact={compact}
       >
+        {settings.hifzMode !== 'off' && (
+          <div
+            className="mb-2 px-3 py-1.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold"
+            style={{
+              backgroundColor: theme.ayahHighlight,
+              borderColor: theme.goldAccent,
+              color: theme.accent,
+            }}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <EyeOff className="w-3.5 h-3.5 shrink-0" />
+              <span>وضع التحفيظ · اضغط على الآية لكشفها</span>
+            </span>
+            <div className="flex items-center gap-1.5">
+              {onOpenHifzKhatmah && (
+                <button
+                  type="button"
+                  onClick={onOpenHifzKhatmah}
+                  className="px-2 py-0.5 rounded-lg border cursor-pointer"
+                  style={{ borderColor: theme.accent, backgroundColor: theme.pageBg }}
+                >
+                  تخصيص
+                </button>
+              )}
+              {onDisableHifz && (
+                <button
+                  type="button"
+                  onClick={onDisableHifz}
+                  className="px-2 py-0.5 rounded-lg cursor-pointer"
+                  style={{ backgroundColor: theme.accent, color: theme.pageBg }}
+                >
+                  إنهاء
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {settings.layoutStyle === 'study' || settings.viewMode === '2d-study'
           ? renderStudyCards()
           : settings.layoutStyle === 'lines'
@@ -1126,6 +1238,20 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
                 </span>
                 <Share2 className="w-4 h-4" style={{ color: theme.accent }} />
               </button>
+
+              {onOpenHifzKhatmah && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDismissPopover();
+                    onOpenHifzKhatmah();
+                  }}
+                  className="w-full px-4 py-2.5 flex items-center justify-between hover:opacity-80 cursor-pointer"
+                >
+                  <span>التحفيظ والورد اليومي</span>
+                  <Award className="w-4 h-4" style={{ color: theme.goldAccent }} />
+                </button>
+              )}
 
               {onOpenMenu && (
                 <button

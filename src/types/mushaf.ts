@@ -93,8 +93,10 @@ export interface ReciterOption {
   nameAr: string;
   styleAr: string;
   everyAyahFolder: string;
+  compactFolder: string;
   islamicNetworkSlug: string;
   bitrate: number;
+  compactBitrate: number;
 }
 
 export interface SurahInfo {
@@ -171,6 +173,38 @@ export interface SearchResultItem {
   pageNumber?: number;
 }
 
+export type OfflineMode = 'online-only' | 'auto-played' | 'full-offline';
+
+export type AudioQualityMode = 'compact' | 'standard';
+
+export type DownloadScope = 'pages-only' | 'pages-and-audio';
+
+export type HifzMaskMode = 'off' | 'hide-ending' | 'hide-all';
+
+export interface AudioLoopRange {
+  fromVerseKey: string;
+  toVerseKey: string;
+  repeatCount: number; // 0 means infinite loop
+}
+
+export interface OfflineConfig {
+  mode: OfflineMode;
+  maxStorageMb: number;
+  audioQuality: AudioQualityMode;
+  downloadScope: DownloadScope;
+  selectedReciterId: string;
+  enabledThemeIds: ThemeId[];
+}
+
+export interface KhatmahState {
+  pagesRead: number[];
+  lastPage: number;
+  dailyGoalPages: number;
+  todayDate: string;
+  pagesReadToday: number;
+  streakDays: number;
+}
+
 export interface MushafSettings {
   themeId: ThemeId;
   borderId: BorderStyleId;
@@ -187,4 +221,5 @@ export interface MushafSettings {
   showWordMeaningsOnHover: boolean;
   pureFocusMode: boolean;
   reciterId: string;
+  hifzMode: HifzMaskMode;
 }

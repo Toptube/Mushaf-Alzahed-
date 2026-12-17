@@ -1,11 +1,20 @@
 import { FALLBACK_PAGES, SURAHS } from '../data/quranFallback';
 import { RECITERS } from '../data/themes';
 import {
+  AudioQualityMode,
+  DownloadScope,
   MushafPageData,
   QuranVerse,
   QuranWord,
   SearchResultItem,
 } from '../types/mushaf';
+import {
+  cacheAudioUrlIfAllowed,
+  getCachedPage,
+  getCachedTafsir,
+  saveCachedPage,
+  saveCachedTafsir,
+} from './offlineStorage';
 
 const pageCache = new Map<number, MushafPageData>();
 const tafsirCache = new Map<string, string>();
@@ -55,6 +64,13 @@ export async function fetchMushafPage(pageNumber: number): Promise<MushafPageDat
   const safePage = Math.max(1, Math.min(604, Math.round(pageNumber)));
   if (pageCache.has(safePage)) {
     return pageCache.get(safePage)!;
+  }
+
+  // Check IndexedDB offline storage before hitting network
+  const offlineHit = await getCachedPage(safePage);
+  if (offlineHit && offlineHit.verses?.length > 0) {
+    pageCache.set(safePage, offlineHit);
+    return offlineHit;
   }
 
   try {
@@ -123,6 +139,7 @@ export async function fetchMushafPage(pageNumber: number): Promise<MushafPageDat
       source: 'api',
     };
     pageCache.set(safePage, pageData);
+    saveCachedPage(safePage, pageData).catch(() => {});
     return pageData;
   } catch {
     // Fallback to AlQuran Cloud API if Quran.com fails
@@ -169,6 +186,7 @@ export async function fetchMushafPage(pageNumber: number): Promise<MushafPageDat
           source: 'api',
         };
         pageCache.set(safePage, pageData);
+        saveCachedPage(safePage, pageData).catch(() => {});
         return pageData;
       }
     } catch {
@@ -191,7 +209,12 @@ export function prefetchAdjacentPages(pageNumber: number): void {
   });
 }
 
-export type TafsirSourceId = 'ar.muyassar' | 'ar.jalalayn' | 'ar.baghawi';
+export type TafsirSourceId =
+  | 'ar.muyassar'
+  | 'ar.jalalayn'
+  | 'ar.baghawi'
+  | 'ar.qurtubi'
+  | 'ar.waseet';
 
 export async function fetchAyahTafsir(
   verseKey: string,
@@ -202,6 +225,12 @@ export async function fetchAyahTafsir(
     return tafsirCache.get(cacheKey)!;
   }
 
+  const offlineHit = await getCachedTafsir(cacheKey);
+  if (offlineHit) {
+    tafsirCache.set(cacheKey, offlineHit);
+    return offlineHit;
+  }
+
   try {
     const res = await fetch(`${ALQURAN_CLOUD_BASE}/ayah/${verseKey}/${edition}`);
     if (res.ok) {
@@ -209,6 +238,7 @@ export async function fetchAyahTafsir(
       const text = json?.data?.text;
       if (text) {
         tafsirCache.set(cacheKey, text);
+        saveCachedTafsir(cacheKey, text).catch(() => {});
         return text;
       }
     }
@@ -225,6 +255,7 @@ export async function fetchAyahTafsir(
       const clean = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
       if (clean) {
         tafsirCache.set(cacheKey, clean);
+        saveCachedTafsir(cacheKey, clean).catch(() => {});
         return clean;
       }
     }
@@ -232,7 +263,7 @@ export async function fetchAyahTafsir(
     // ignore
   }
 
-  return 'التفسير غير متاح حالياً دون اتصال؛ تصفح الآية بالرسم العثماني أو أعد المحاولة عند توفر الشبكة.';
+  return 'التفسير غير متاح حالياً دون اتصال؛ تصفح الآية بالرسم العثماني أو حمّل الصفحات من مدير العمل دون إنترنت.';
 }
 
 export async function searchQuranText(query: string): Promise<SearchResultItem[]> {
@@ -343,13 +374,119 @@ export function getAyahAudioUrl(
   verseNumber: number,
   reciterId: string,
   useBackupCdn = false,
+  quality: AudioQualityMode = 'standard',
 ): string {
   const reciter = RECITERS.find((r) => r.id === reciterId) || RECITERS[0];
   if (useBackupCdn) {
     const globalId = getGlobalAyahNumber(surahId, verseNumber);
-    return `https://cdn.islamic.network/quran/audio/${reciter.bitrate}/${reciter.islamicNetworkSlug}/${globalId}.mp3`;
+    const br = quality === 'compact' ? reciter.compactBitrate : reciter.bitrate;
+    return `https://cdn.islamic.network/quran/audio/${br}/${reciter.islamicNetworkSlug}/${globalId}.mp3`;
   }
   const s = String(surahId).padStart(3, '0');
   const a = String(verseNumber).padStart(3, '0');
-  return `https://everyayah.com/data/${reciter.everyAyahFolder}/${s}${a}.mp3`;
+  const folder =
+    quality === 'compact' ? reciter.compactFolder : reciter.everyAyahFolder;
+  return `https://everyayah.com/data/${folder}/${s}${a}.mp3`;
+}
+
+export interface OfflineBatchProgress {
+  completedPages: number;
+  totalPages: number;
+  completedAudios: number;
+  totalAudios: number;
+  currentLabel: string;
+}
+
+export async function downloadPagesBatch(
+  pageNumbers: number[],
+  options: {
+    scope: DownloadScope;
+    reciterId: string;
+    audioQuality: AudioQualityMode;
+  },
+  onProgress: (p: OfflineBatchProgress) => void,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; cancelled: boolean }> {
+  const totalPages = pageNumbers.length;
+  let completedPages = 0;
+  let completedAudios = 0;
+  let totalAudios = 0;
+
+  for (const pNum of pageNumbers) {
+    if (signal?.aborted) {
+      return { ok: false, cancelled: true };
+    }
+    onProgress({
+      completedPages,
+      totalPages,
+      completedAudios,
+      totalAudios,
+      currentLabel: `جاري حفظ صفحة ${pNum}...`,
+    });
+
+    const pageData = await fetchMushafPage(pNum);
+    await saveCachedPage(pNum, pageData);
+    completedPages += 1;
+
+    if (options.scope === 'pages-and-audio') {
+      totalAudios += pageData.verses.length;
+      for (const verse of pageData.verses) {
+        if (signal?.aborted) {
+          return { ok: false, cancelled: true };
+        }
+        const primaryUrl = getAyahAudioUrl(
+          verse.surahId,
+          verse.verseNumber,
+          options.reciterId,
+          false,
+          options.audioQuality,
+        );
+        let saved = await cacheAudioUrlIfAllowed(
+          primaryUrl,
+          {
+            verseKey: verse.verseKey,
+            reciterId: options.reciterId,
+            quality: options.audioQuality,
+          },
+          true,
+        );
+        if (!saved) {
+          const backupUrl = getAyahAudioUrl(
+            verse.surahId,
+            verse.verseNumber,
+            options.reciterId,
+            true,
+            options.audioQuality,
+          );
+          saved = await cacheAudioUrlIfAllowed(
+            backupUrl,
+            {
+              verseKey: verse.verseKey,
+              reciterId: options.reciterId,
+              quality: options.audioQuality,
+            },
+            true,
+          );
+        }
+        completedAudios += 1;
+        onProgress({
+          completedPages,
+          totalPages,
+          completedAudios,
+          totalAudios,
+          currentLabel: `صفحة ${pNum} · آية ${verse.verseNumber}`,
+        });
+      }
+    } else {
+      onProgress({
+        completedPages,
+        totalPages,
+        completedAudios,
+        totalAudios,
+        currentLabel: `تم حفظ صفحة ${pNum}`,
+      });
+    }
+  }
+
+  return { ok: true, cancelled: false };
 }

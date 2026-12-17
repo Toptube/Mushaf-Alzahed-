@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Heart, Layers, Sparkles, X } from 'lucide-react';
+import { Heart, Layers, Sparkles, WifiOff, X } from 'lucide-react';
+import { HifzKhatmahModal } from './components/HifzKhatmahModal';
 import { IndexSearchModal } from './components/IndexSearchModal';
 import { MushafFlipBook3D } from './components/MushafFlipBook3D';
 import { MushafPage2D } from './components/MushafPage2D';
@@ -11,6 +12,13 @@ import {
   toArabicIndicDigits,
 } from './data/quranFallback';
 import { BORDER_OPTIONS, DEFAULT_MUSHAF_SETTINGS, MUSHAF_THEMES } from './data/themes';
+import { useOnlineStatus } from './hooks/usePWAInstall';
+import {
+  cacheAudioUrlIfAllowed,
+  getCachedAudioBlobUrl,
+  loadOfflineConfig,
+  saveOfflineConfig,
+} from './services/offlineStorage';
 import {
   fetchMushafPage,
   getAyahAudioUrl,
@@ -20,10 +28,14 @@ import {
   resolveVersePage,
 } from './services/quranApi';
 import {
+  AudioLoopRange,
   BookmarkItem,
   BorderStyleId,
+  HifzMaskMode,
+  KhatmahState,
   MushafPageData,
   MushafSettings,
+  OfflineConfig,
   QuranVerse,
   ThemeId,
   ViewMode,
@@ -33,6 +45,45 @@ import { playPageFlipSound } from './utils/pageSound';
 const SETTINGS_STORAGE_KEY = 'zahid_mushaf_settings_v3';
 const PAGE_STORAGE_KEY = 'zahid_mushaf_page_v1';
 const BOOKMARKS_STORAGE_KEY = 'zahid_mushaf_bookmarks_v1';
+const KHATMAH_STORAGE_KEY = 'zahid_mushaf_khatmah_v1';
+
+function getTodayDateStr(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+const DEFAULT_KHATMAH: KhatmahState = {
+  pagesRead: [],
+  lastPage: 1,
+  dailyGoalPages: 20,
+  todayDate: getTodayDateStr(),
+  pagesReadToday: 0,
+  streakDays: 0,
+};
+
+function loadStoredKhatmah(): KhatmahState {
+  const today = getTodayDateStr();
+  try {
+    const raw = localStorage.getItem(KHATMAH_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const isNewDay = parsed.todayDate && parsed.todayDate !== today;
+      return {
+        ...DEFAULT_KHATMAH,
+        ...parsed,
+        pagesRead: Array.isArray(parsed.pagesRead) ? parsed.pagesRead : [],
+        todayDate: today,
+        pagesReadToday: isNewDay ? 0 : parsed.pagesReadToday || 0,
+        streakDays:
+          isNewDay && (parsed.pagesReadToday || 0) === 0
+            ? 0
+            : parsed.streakDays || 0,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_KHATMAH;
+}
 
 function loadStoredSettings(): MushafSettings {
   try {
@@ -57,6 +108,10 @@ function loadStoredSettings(): MushafSettings {
         parsed.fontWeight <= 800
           ? parsed.fontWeight
           : DEFAULT_MUSHAF_SETTINGS.fontWeight;
+      const validHifz: HifzMaskMode[] = ['off', 'hide-ending', 'hide-all'];
+      const hifzMode: HifzMaskMode = validHifz.includes(parsed.hifzMode)
+        ? parsed.hifzMode
+        : DEFAULT_MUSHAF_SETTINGS.hifzMode;
       return {
         ...DEFAULT_MUSHAF_SETTINGS,
         ...parsed,
@@ -64,6 +119,7 @@ function loadStoredSettings(): MushafSettings {
         viewMode,
         borderId,
         fontWeight,
+        hifzMode,
       };
     }
   } catch {
@@ -117,9 +173,22 @@ function buildFallbackVerse(
 }
 
 export default function App() {
+  const isOnline = useOnlineStatus();
   const [settings, setSettings] = useState<MushafSettings>(loadStoredSettings);
+  const [offlineConfig, setOfflineConfig] = useState<OfflineConfig>(loadOfflineConfig);
+  const [khatmah, setKhatmah] = useState<KhatmahState>(loadStoredKhatmah);
   const [currentPage, setCurrentPage] = useState<number>(loadStoredPage);
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(loadStoredBookmarks);
+
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsDesktopViewport(window.innerWidth >= 1024);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const [primaryPageData, setPrimaryPageData] = useState<MushafPageData | null>(
     () => FALLBACK_PAGES[loadStoredPage()] || null,
@@ -138,21 +207,26 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [audioBarOpen, setAudioBarOpen] = useState<boolean>(false);
   const [repeatVerse, setRepeatVerse] = useState<boolean>(false);
+  const [audioLoop, setAudioLoop] = useState<AudioLoopRange | null>(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerInitialTab, setDrawerInitialTab] = useState<
-    'appearance' | 'fonts' | 'audio'
+    'appearance' | 'fonts' | 'audio' | 'offline'
   >('appearance');
   const [indexOpen, setIndexOpen] = useState(false);
   const [indexInitialTab, setIndexInitialTab] = useState<
     'surahs' | 'juz' | 'search' | 'bookmarks'
   >('surahs');
+  const [hifzModalOpen, setHifzModalOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const preloadAudioRef = useRef<HTMLAudioElement | null>(null);
   const triedBackupCdnRef = useRef<boolean>(false);
   const loadedReciterRef = useRef<string>(settings.reciterId);
+  const activeObjectUrlRef = useRef<string | null>(null);
+  const playSeqRef = useRef<number>(0);
+  const loopIterationRef = useRef<number>(1);
 
   const theme =
     MUSHAF_THEMES[settings.themeId] || MUSHAF_THEMES['royal-zahid-olive'];
@@ -165,6 +239,50 @@ export default function App() {
       // ignore
     }
   }, [settings, theme]);
+
+  const handleUpdateOfflineConfig = useCallback((next: OfflineConfig) => {
+    setOfflineConfig(next);
+    saveOfflineConfig(next);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(KHATMAH_STORAGE_KEY, JSON.stringify(khatmah));
+    } catch {
+      // ignore
+    }
+  }, [khatmah]);
+
+  const markPageRead = useCallback((pageNum: number) => {
+    const today = getTodayDateStr();
+    setKhatmah((prev) => {
+      const alreadyRead = prev.pagesRead.includes(pageNum);
+      const isNewDay = prev.todayDate !== today;
+      const baseTodayCount = isNewDay ? 0 : prev.pagesReadToday;
+      const nextPagesReadToday = alreadyRead ? baseTodayCount : baseTodayCount + 1;
+      const nextStreak =
+        baseTodayCount === 0 && nextPagesReadToday > 0
+          ? prev.streakDays + 1
+          : prev.streakDays;
+
+      return {
+        ...prev,
+        lastPage: pageNum,
+        todayDate: today,
+        pagesRead: alreadyRead ? prev.pagesRead : [...prev.pagesRead, pageNum],
+        pagesReadToday: nextPagesReadToday,
+        streakDays: nextStreak,
+      };
+    });
+  }, []);
+
+  // Automatically record reading progress after 8 seconds on a Mushaf page
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      markPageRead(currentPage);
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [currentPage, markPageRead]);
 
   useEffect(() => {
     if (audioRef.current) {
@@ -202,7 +320,7 @@ export default function App() {
     });
   }, []);
 
-  const isFlipSpread = settings.viewMode === '3d-flip';
+  const isFlipSpread = settings.viewMode === '3d-flip' && isDesktopViewport;
   const rightSpreadPageNum = useMemo(() => {
     if (!isFlipSpread) return currentPage;
     return currentPage % 2 === 1 ? currentPage : Math.max(1, currentPage - 1);
@@ -365,18 +483,86 @@ export default function App() {
     (surahId: number, verseNumber: number, reciterId: string) => {
       const next = getNextAyahCoordinates(surahId, verseNumber);
       if (!next) return;
-      if (!preloadAudioRef.current) {
-        preloadAudioRef.current = new Audio();
-        preloadAudioRef.current.preload = 'auto';
-      }
-      preloadAudioRef.current.src = getAyahAudioUrl(
+      const nextUrl = getAyahAudioUrl(
         next.surahId,
         next.verseNumber,
         reciterId,
         false,
+        offlineConfig.audioQuality,
       );
+      if (!preloadAudioRef.current) {
+        preloadAudioRef.current = new Audio();
+        preloadAudioRef.current.preload = 'auto';
+      }
+      preloadAudioRef.current.src = nextUrl;
+
+      if (offlineConfig.mode !== 'online-only') {
+        cacheAudioUrlIfAllowed(nextUrl, {
+          verseKey: next.verseKey,
+          reciterId,
+          quality: offlineConfig.audioQuality,
+        }).catch(() => {});
+      }
     },
-    [],
+    [offlineConfig.audioQuality, offlineConfig.mode],
+  );
+
+  const loadAndPlayVerseAudio = useCallback(
+    async (verse: QuranVerse, reciterId: string, useBackup: boolean) => {
+      const seq = ++playSeqRef.current;
+      const audio = audioRef.current;
+      if (!audio) return;
+
+      const quality = offlineConfig.audioQuality;
+      const remoteUrl = getAyahAudioUrl(
+        verse.surahId,
+        verse.verseNumber,
+        reciterId,
+        useBackup,
+        quality,
+      );
+
+      let blobUrl = await getCachedAudioBlobUrl(remoteUrl);
+      if (!blobUrl && !useBackup) {
+        const backupUrl = getAyahAudioUrl(
+          verse.surahId,
+          verse.verseNumber,
+          reciterId,
+          true,
+          quality,
+        );
+        blobUrl = await getCachedAudioBlobUrl(backupUrl);
+      }
+
+      if (seq !== playSeqRef.current) {
+        if (blobUrl) URL.revokeObjectURL(blobUrl);
+        return;
+      }
+
+      if (activeObjectUrlRef.current) {
+        URL.revokeObjectURL(activeObjectUrlRef.current);
+        activeObjectUrlRef.current = null;
+      }
+
+      if (blobUrl) {
+        activeObjectUrlRef.current = blobUrl;
+        audio.src = blobUrl;
+      } else {
+        audio.src = remoteUrl;
+        if (offlineConfig.mode !== 'online-only') {
+          cacheAudioUrlIfAllowed(remoteUrl, {
+            verseKey: verse.verseKey,
+            reciterId,
+            quality,
+          }).catch(() => {});
+        }
+      }
+
+      audio.load();
+      audio.playbackRate = settings.playbackRate || 1;
+      audio.play().catch(() => setIsPlaying(false));
+    },
+    [offlineConfig.audioQuality, offlineConfig.mode, settings.playbackRate],
   );
 
   const startPlayingVerse = useCallback(
@@ -389,46 +575,23 @@ export default function App() {
       setAudioBarOpen(true);
       setIsPlaying(true);
 
-      const audio = audioRef.current;
-      if (audio) {
-        audio.src = getAyahAudioUrl(
-          verse.surahId,
-          verse.verseNumber,
-          activeReciter,
-          false,
-        );
-        audio.load();
-        audio.playbackRate = settings.playbackRate || 1;
-        audio.play().catch(() => setIsPlaying(false));
-      }
-
+      loadAndPlayVerseAudio(verse, activeReciter, false);
       preloadNextAyahAudio(verse.surahId, verse.verseNumber, activeReciter);
     },
-    [settings.reciterId, settings.playbackRate, preloadNextAyahAudio],
+    [settings.reciterId, loadAndPlayVerseAudio, preloadNextAyahAudio],
   );
 
-  // Immediately reload audio whenever reciter changes (whether from Settings Drawer OR MiniAudioBar)
+  // Immediately reload audio whenever reciter or audio compression changes
   useEffect(() => {
     if (loadedReciterRef.current === settings.reciterId) return;
     loadedReciterRef.current = settings.reciterId;
     triedBackupCdnRef.current = false;
 
-    const audio = audioRef.current;
-    if (!audio || !playingVerse) return;
-
-    const newUrl = getAyahAudioUrl(
-      playingVerse.surahId,
-      playingVerse.verseNumber,
-      settings.reciterId,
-      false,
-    );
-    audio.src = newUrl;
-    audio.load();
-    audio.playbackRate = settings.playbackRate || 1;
+    if (!playingVerse) return;
 
     if (isPlaying || audioBarOpen) {
       setIsPlaying(true);
-      audio.play().catch(() => setIsPlaying(false));
+      loadAndPlayVerseAudio(playingVerse, settings.reciterId, false);
     }
     preloadNextAyahAudio(
       playingVerse.surahId,
@@ -437,10 +600,10 @@ export default function App() {
     );
   }, [
     settings.reciterId,
-    settings.playbackRate,
     playingVerse,
     isPlaying,
     audioBarOpen,
+    loadAndPlayVerseAudio,
     preloadNextAyahAudio,
   ]);
 
@@ -456,17 +619,7 @@ export default function App() {
 
     const target = playingVerse || selectedVerse || allVisibleVerses[0];
     if (target) {
-      const expectedSrc = getAyahAudioUrl(
-        target.surahId,
-        target.verseNumber,
-        settings.reciterId,
-        triedBackupCdnRef.current,
-      );
-      if (
-        audio.src === expectedSrc &&
-        playingVerse &&
-        playingVerse.verseKey === target.verseKey
-      ) {
+      if (audio.src && playingVerse && playingVerse.verseKey === target.verseKey) {
         audio.playbackRate = settings.playbackRate || 1;
         audio.play().catch(() => setIsPlaying(false));
         setIsPlaying(true);
@@ -479,7 +632,6 @@ export default function App() {
     playingVerse,
     selectedVerse,
     allVisibleVerses,
-    settings.reciterId,
     settings.playbackRate,
     startPlayingVerse,
   ]);
@@ -496,6 +648,28 @@ export default function App() {
       return;
     }
 
+    // Handle active Hifz Audio Loop Range
+    if (audioLoop && active.verseKey === audioLoop.toVerseKey) {
+      if (
+        audioLoop.repeatCount === 0 ||
+        loopIterationRef.current < audioLoop.repeatCount
+      ) {
+        loopIterationRef.current += 1;
+        const [fromS, fromA] = audioLoop.fromVerseKey.split(':').map(Number);
+        const targetVerse = buildFallbackVerse(fromS, fromA, currentPage);
+        resolveVersePage(audioLoop.fromVerseKey)
+          .then((p) => {
+            setCurrentPage(p);
+            startPlayingVerse({ ...targetVerse, pageNumber: p });
+          })
+          .catch(() => startPlayingVerse(targetVerse));
+        return;
+      }
+      setAudioLoop(null);
+      setIsPlaying(false);
+      return;
+    }
+
     const currentIdx = allVisibleVerses.findIndex(
       (v) => v.verseKey === active.verseKey,
     );
@@ -503,7 +677,11 @@ export default function App() {
     // Next Ayah is already visible on current page/spread
     if (currentIdx >= 0 && currentIdx + 1 < allVisibleVerses.length) {
       const nextVerse = allVisibleVerses[currentIdx + 1];
-      if (!isFlipSpread && nextVerse.pageNumber && nextVerse.pageNumber !== currentPage) {
+      if (
+        !isFlipSpread &&
+        nextVerse.pageNumber &&
+        nextVerse.pageNumber !== currentPage
+      ) {
         setCurrentPage(nextVerse.pageNumber);
       }
       startPlayingVerse(nextVerse);
@@ -533,7 +711,6 @@ export default function App() {
     startPlayingVerse(placeholder);
     setCurrentPage(targetPageNum);
 
-    // Verify exact Mushaf page in case of Surah boundaries
     fetchMushafPage(targetPageNum)
       .then((pData) => {
         const match = pData.verses.find(
@@ -555,6 +732,7 @@ export default function App() {
       .catch(() => {});
   }, [
     repeatVerse,
+    audioLoop,
     playingVerse,
     allVisibleVerses,
     currentPage,
@@ -616,22 +794,30 @@ export default function App() {
   ]);
 
   const handleAudioError = useCallback(() => {
-    const audio = audioRef.current;
-    if (audio && playingVerse && !triedBackupCdnRef.current) {
+    if (playingVerse && !triedBackupCdnRef.current) {
       triedBackupCdnRef.current = true;
-      audio.src = getAyahAudioUrl(
-        playingVerse.surahId,
-        playingVerse.verseNumber,
-        settings.reciterId,
-        true,
-      );
-      audio.load();
-      audio.playbackRate = settings.playbackRate || 1;
-      audio.play().catch(() => setIsPlaying(false));
+      loadAndPlayVerseAudio(playingVerse, settings.reciterId, true);
       return;
     }
     setIsPlaying(false);
-  }, [playingVerse, settings.reciterId, settings.playbackRate]);
+  }, [playingVerse, settings.reciterId, loadAndPlayVerseAudio]);
+
+  const handleStartAudioLoop = useCallback(
+    (loop: AudioLoopRange | null) => {
+      setAudioLoop(loop);
+      loopIterationRef.current = 1;
+      if (!loop) return;
+      const [fromS, fromA] = loop.fromVerseKey.split(':').map(Number);
+      const startPlaceholder = buildFallbackVerse(fromS, fromA, currentPage);
+      resolveVersePage(loop.fromVerseKey)
+        .then((p) => {
+          setCurrentPage(p);
+          startPlayingVerse({ ...startPlaceholder, pageNumber: p });
+        })
+        .catch(() => startPlayingVerse(startPlaceholder));
+    },
+    [currentPage, startPlayingVerse],
+  );
 
   const handleChangeReciter = (reciterId: string) => {
     updateSettings({ reciterId });
@@ -671,6 +857,7 @@ export default function App() {
     setDrawerOpen(true);
   }, []);
 
+  const currentSurahId = primaryPageData?.verses[0]?.surahId || 1;
   const singlePageMaxWidth = Math.round(760 * Math.max(0.85, settings.pageZoom));
 
   return (
@@ -681,12 +868,27 @@ export default function App() {
         color: theme.uiText,
       }}
     >
-      {/* Hidden Real Audio Element with Primary + Backup CDN Failover */}
+      {/* Hidden Real Audio Element with Offline Cache & Backup CDN Failover */}
       <audio
         ref={audioRef}
         onEnded={handleNextAyah}
         onError={handleAudioError}
       />
+
+      {/* Discreet Offline Indicator Pill when Network is Offline */}
+      {!isOnline && (
+        <div
+          className="px-3 py-1 text-[11px] font-bold flex items-center justify-center gap-1.5 border-b shrink-0"
+          style={{
+            backgroundColor: theme.surfaceBg,
+            borderColor: theme.goldAccent,
+            color: theme.accent,
+          }}
+        >
+          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          <span>وضع عدم الاتصال (أوفلاين) · يتم العرض من الذاكرة المحفوظة</span>
+        </div>
+      )}
 
       {/* Fit-to-Viewport Mushaf Canvas Stage */}
       <main
@@ -735,6 +937,7 @@ export default function App() {
             leftPageData={partnerPageData}
             rightPageNumber={rightSpreadPageNum}
             leftPageNumber={leftSpreadPageNum}
+            isDesktopSpread={isDesktopViewport}
             theme={theme}
             settings={settings}
             activeVerseKey={selectedVerse?.verseKey || null}
@@ -752,6 +955,8 @@ export default function App() {
             onOpenSearch={handleOpenSearch}
             onOpenJuz={handleOpenJuz}
             onOpenMenu={handleOpenMenu}
+            onOpenHifzKhatmah={() => setHifzModalOpen(true)}
+            onDisableHifz={() => updateSettings({ hifzMode: 'off' })}
             onToggleFocus={() =>
               updateSettings({ pureFocusMode: !settings.pureFocusMode })
             }
@@ -781,6 +986,8 @@ export default function App() {
                 onOpenSearch={handleOpenSearch}
                 onOpenJuz={handleOpenJuz}
                 onOpenMenu={handleOpenMenu}
+                onOpenHifzKhatmah={() => setHifzModalOpen(true)}
+                onDisableHifz={() => updateSettings({ hifzMode: 'off' })}
                 onPrevPage={handlePrevPage}
                 onNextPage={handleNextPage}
                 onToggleFocus={() =>
@@ -802,6 +1009,9 @@ export default function App() {
         reciterId={settings.reciterId}
         playbackRate={settings.playbackRate}
         repeatVerse={repeatVerse}
+        audioLoop={audioLoop}
+        onClearLoop={() => setAudioLoop(null)}
+        onOpenHifzKhatmah={() => setHifzModalOpen(true)}
         onChangeReciter={handleChangeReciter}
         onCycleSpeed={handleCycleSpeed}
         onToggleRepeat={() => setRepeatVerse((r) => !r)}
@@ -829,15 +1039,44 @@ export default function App() {
         onClose={() => setTafsirOpen(false)}
       />
 
-      {/* Tabbed Settings & Theme Lab Drawer */}
+      {/* Tabbed Settings, Themes & Offline Manager Drawer */}
       <ThemeLabDrawer
         open={drawerOpen}
         initialTab={drawerInitialTab}
         onClose={() => setDrawerOpen(false)}
         settings={settings}
         theme={theme}
+        currentPage={currentPage}
+        offlineConfig={offlineConfig}
         onUpdate={updateSettings}
+        onUpdateOfflineConfig={handleUpdateOfflineConfig}
+        onOpenHifzKhatmah={() => setHifzModalOpen(true)}
         onOpenAbout={() => setAboutOpen(true)}
+      />
+
+      {/* Memorization (Hifz), Audio Range Loop & Daily Wird / Khatmah Modal */}
+      <HifzKhatmahModal
+        open={hifzModalOpen}
+        onClose={() => setHifzModalOpen(false)}
+        theme={theme}
+        currentPage={currentPage}
+        currentSurahId={currentSurahId}
+        hifzMode={settings.hifzMode}
+        onChangeHifzMode={(mode) => updateSettings({ hifzMode: mode })}
+        audioLoop={audioLoop}
+        onStartAudioLoop={handleStartAudioLoop}
+        khatmah={khatmah}
+        onMarkCurrentPageRead={() => markPageRead(currentPage)}
+        onChangeDailyGoal={(pages) =>
+          setKhatmah((prev) => ({ ...prev, dailyGoalPages: pages }))
+        }
+        onResetKhatmah={() =>
+          setKhatmah({
+            ...DEFAULT_KHATMAH,
+            todayDate: getTodayDateStr(),
+          })
+        }
+        onResumePage={(p) => goToPage(p)}
       />
 
       {/* Surah, Juz, Search & Bookmarks Modal */}
