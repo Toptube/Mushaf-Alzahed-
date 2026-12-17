@@ -1,0 +1,86 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Official King Fahd Complex Uthmanic Hafs Script (Quran Foundation CDN) */
+@font-face {
+  font-family: 'UthmanicHafs';
+  src:
+    url('https://verses.quran.foundation/fonts/quran/hafs/uthmanic_hafs/UthmanicHafs1Ver18.woff2')
+      format('woff2'),
+    url('https://verses.quran.foundation/fonts/quran/hafs/uthmanic_hafs/UthmanicHafs1Ver18.ttf')
+      format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@layer base {
+  :root {
+    --font-ui: 'Cairo', 'Noto Kufi Arabic', system-ui, sans-serif;
+    --font-quran-kfgqpc: 'UthmanicHafs', 'Amiri Quran', 'Amiri', serif;
+    --font-quran-amiri: 'Amiri Quran', 'Amiri', serif;
+    --font-quran-scheherazade: 'Scheherazade New', 'Amiri', serif;
+    --font-quran-naskh: 'Noto Naskh Arabic', 'Amiri', serif;
+    --font-quran-lateef: 'Lateef', 'Amiri', serif;
+    --font-quran-harmattan: 'Harmattan', 'Noto Naskh Arabic', sans-serif;
+    --font-quran-mirza: 'Mirza', 'Amiri', serif;
+    --font-quran-kufi: 'Reem Kufi', 'Noto Kufi Arabic', sans-serif;
+    --font-quran-ruqaa: 'Aref Ruqaa', 'Amiri', serif;
+    --font-quran-indopak: 'Gulzar', 'Scheherazade New', serif;
+  }
+
+  html,
+  body {
+    font-family: var(--font-ui);
+    overflow-x: hidden;
+    max-width: 100%;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(74, 93, 35, 0.28);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(74, 93, 35, 0.5);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.quran-text-render {
+  font-feature-settings: "kern" 1, "liga" 1, "calt" 1, "mark" 1, "mkmk" 1;
+  text-rendering: optimizeLegibility;
+}
+
+.quran-weight-stroke,
+.quran-weight-stroke span {
+  paint-order: stroke fill;
+  -webkit-text-stroke-width: var(--quran-stroke, 0px);
+  -webkit-text-stroke-color: currentColor;
+}
+
+.ayah-highlight-glow {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  border-radius: 0.4em;
+  padding: 0.04em 0.22em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

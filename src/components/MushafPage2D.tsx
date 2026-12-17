@@ -1,0 +1,1146 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bookmark,
+  BookOpen,
+  Check,
+  Copy,
+  FileText,
+  Play,
+  Settings,
+  Share2,
+  Volume2,
+  X,
+} from 'lucide-react';
+import {
+  getJuzForPage,
+  getSurahForPage,
+  SURAHS,
+  toArabicIndicDigits,
+} from '../data/quranFallback';
+import { QURAN_FONTS } from '../data/themes';
+import {
+  MushafPageData,
+  MushafSettings,
+  MushafTheme,
+  QuranVerse,
+  QuranWord,
+} from '../types/mushaf';
+import {
+  AyahRosette,
+  MushafPageFrame,
+  SurahBanner,
+  TajweedLegendBar,
+} from './MushafOrnament';
+
+interface MushafPage2DProps {
+  pageData: MushafPageData;
+  theme: MushafTheme;
+  settings: MushafSettings;
+  activeVerseKey: string | null;
+  playingVerseKey: string | null;
+  popoverVerseKey: string | null;
+  bookmarkedKeys: Set<string>;
+  bookSpineSide?: 'right' | 'left' | 'none';
+  showControlsInFrame?: boolean;
+  compact?: boolean;
+  onSelectVerse: (verse: QuranVerse) => void;
+  onDismissPopover: () => void;
+  onOpenTafsir: (verse: QuranVerse) => void;
+  onPlayVerse: (verse: QuranVerse) => void;
+  onToggleBookmark: (verse: QuranVerse) => void;
+  onOpenSearch?: () => void;
+  onOpenJuz?: () => void;
+  onOpenMenu?: () => void;
+  onPrevPage?: () => void;
+  onNextPage?: () => void;
+  onToggleFocus?: () => void;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+}
+
+interface TajweedSegment {
+  text: string;
+  rule?: string;
+}
+
+function stripEndDigits(text: string): string {
+  return text.replace(/[\s\u06DD\u0660-\u0669\u06F0-\u06F90-9۝]+$/g, '').trim();
+}
+
+function parseTajweedMarkup(raw: string): TajweedSegment[] {
+  const segments: TajweedSegment[] = [];
+  const regex =
+    /<tajweed\s+class=([^>\s]+)>([^<]*)<\/tajweed>|<span\s+class=([^>\s]+)>([^<]*)<\/span>/gi;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(raw)) !== null) {
+    if (match.index > lastIndex) {
+      const plain = raw.slice(lastIndex, match.index).replace(/<[^>]+>/g, '');
+      if (plain) segments.push({ text: plain });
+    }
+    const rule = (match[1] || match[3] || '').replace(/["']/g, '');
+    const text = match[2] || match[4] || '';
+    if (text && rule.toLowerCase() !== 'end') {
+      segments.push({ text, rule });
+    }
+    lastIndex = regex.lastIndex;
+  }
+
+  if (lastIndex < raw.length) {
+    const rest = raw.slice(lastIndex).replace(/<[^>]+>/g, '');
+    const cleaned = stripEndDigits(rest);
+    if (cleaned) segments.push({ text: cleaned });
+  }
+
+  // Also ensure the very last segment has no trailing verse digits
+  if (segments.length > 0) {
+    const lastIdx = segments.length - 1;
+    segments[lastIdx] = {
+      ...segments[lastIdx],
+      text: stripEndDigits(segments[lastIdx].text),
+    };
+    if (!segments[lastIdx].text) segments.pop();
+  }
+
+  return segments;
+}
+
+function getTajweedRuleColor(rule: string, isDark: boolean): string | undefined {
+  const r = rule.toLowerCase();
+  if (r.includes('ghunnah') || r.includes('ikhfa')) {
+    return isDark ? '#4ADE80' : '#15803D';
+  }
+  if (r.includes('qalqalah')) {
+    return isDark ? '#38BDF8' : '#0369A1';
+  }
+  if (r.includes('madda_necessary') || r.includes('madda_obligatory')) {
+    return isDark ? '#F87171' : '#B91C1C';
+  }
+  if (r.includes('madda')) {
+    return isDark ? '#FB923C' : '#C2410C';
+  }
+  if (r.includes('idgham')) {
+    return isDark ? '#C084FC' : '#7E22CE';
+  }
+  if (
+    r.includes('lam_shamsiyyah') ||
+    r.includes('ham_wasl') ||
+    r.includes('silent')
+  ) {
+    return isDark ? '#94A3B8' : '#64748B';
+  }
+  if (r.includes('iqlab')) {
+    return isDark ? '#FBBF24' : '#B45309';
+  }
+  return undefined;
+}
+
+export const MushafPage2D: React.FC<MushafPage2DProps> = ({
+  pageData,
+  theme,
+  settings,
+  activeVerseKey,
+  playingVerseKey,
+  popoverVerseKey,
+  bookmarkedKeys,
+  bookSpineSide = 'none',
+  showControlsInFrame = true,
+  compact = false,
+  onSelectVerse,
+  onDismissPopover,
+  onOpenTafsir,
+  onPlayVerse,
+  onToggleBookmark,
+  onOpenSearch,
+  onOpenJuz,
+  onOpenMenu,
+  onPrevPage,
+  onNextPage,
+  onToggleFocus,
+  onZoomIn,
+  onZoomOut,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [hoveredWord, setHoveredWord] = useState<QuranWord | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [imlaeiVerse, setImlaeiVerse] = useState<QuranVerse | null>(null);
+
+  // Track viewport size so default font fits Phone / Tablet / Desktop smoothly
+  const [vpSize, setVpSize] = useState<{ w: number; h: number }>(() =>
+    typeof window !== 'undefined'
+      ? { w: window.innerWidth, h: window.innerHeight }
+      : { w: 1024, h: 800 },
+  );
+
+  useEffect(() => {
+    const onResize = () =>
+      setVpSize({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Auto-scroll active playing Ayah cleanly inside the Mushaf inner paper box
+  useEffect(() => {
+    if (!playingVerseKey || !containerRef.current) return;
+    const timer = window.setTimeout(() => {
+      if (!containerRef.current) return;
+      const escaped = playingVerseKey.replace(/:/g, '\\:');
+      const target = containerRef.current.querySelector(
+        `[data-verse-key="${escaped}"]`,
+      ) as HTMLElement | null;
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [playingVerseKey, pageData.pageNumber]);
+
+  // Long-press (~580ms) for contextual Ayah Popover & Double-tap/Double-click for playback jump
+  const holdTimerRef = useRef<number | null>(null);
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressFiredRef = useRef<boolean>(false);
+  const lastTapRef = useRef<{ key: string; time: number } | null>(null);
+
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearHoldTimer(), []);
+
+  const handleVersePointerDown = (
+    e: React.PointerEvent,
+    verse: QuranVerse,
+  ) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    clearHoldTimer();
+    longPressFiredRef.current = false;
+    pointerStartRef.current = { x: e.clientX, y: e.clientY };
+
+    holdTimerRef.current = window.setTimeout(() => {
+      longPressFiredRef.current = true;
+      onSelectVerse(verse);
+    }, 580);
+  };
+
+  const handleVersePointerMove = (e: React.PointerEvent) => {
+    if (!pointerStartRef.current) return;
+    const dx = Math.abs(e.clientX - pointerStartRef.current.x);
+    const dy = Math.abs(e.clientY - pointerStartRef.current.y);
+    if (dx > 10 || dy > 10) {
+      clearHoldTimer();
+      pointerStartRef.current = null;
+    }
+  };
+
+  const handleVersePointerUp = (
+    e: React.PointerEvent,
+    verse: QuranVerse,
+  ) => {
+    clearHoldTimer();
+    pointerStartRef.current = null;
+
+    if (longPressFiredRef.current) {
+      longPressFiredRef.current = false;
+      e.stopPropagation();
+      return;
+    }
+
+    // Detect double-tap (touch/pen) within 320ms to jump audio reading to that Ayah
+    if (e.pointerType !== 'mouse') {
+      const now = Date.now();
+      if (
+        lastTapRef.current &&
+        lastTapRef.current.key === verse.verseKey &&
+        now - lastTapRef.current.time < 320
+      ) {
+        lastTapRef.current = null;
+        e.stopPropagation();
+        onPlayVerse(verse);
+        return;
+      }
+      lastTapRef.current = { key: verse.verseKey, time: now };
+    }
+  };
+
+  const handleVerseDoubleClick = (
+    e: React.MouseEvent,
+    verse: QuranVerse,
+  ) => {
+    e.stopPropagation();
+    clearHoldTimer();
+    onPlayVerse(verse);
+  };
+
+  const handleVerseContextMenu = (
+    e: React.MouseEvent,
+    verse: QuranVerse,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    clearHoldTimer();
+    onSelectVerse(verse);
+  };
+
+  const fontOption = useMemo(
+    () => QURAN_FONTS.find((f) => f.id === settings.fontId) || QURAN_FONTS[0],
+    [settings.fontId],
+  );
+
+  const primarySurah = useMemo(
+    () => getSurahForPage(pageData.pageNumber),
+    [pageData.pageNumber],
+  );
+  const juzInfo = useMemo(
+    () => getJuzForPage(pageData.pageNumber),
+    [pageData.pageNumber],
+  );
+
+  const popoverVerse = useMemo(
+    () =>
+      popoverVerseKey
+        ? pageData.verses.find((v) => v.verseKey === popoverVerseKey) || null
+        : null,
+    [pageData.verses, popoverVerseKey],
+  );
+
+  // Adaptive font & line-height scaling across Mobile, Tablet, and Desktop
+  const responsiveScale = useMemo(() => {
+    if (vpSize.w < 480) return 0.76;
+    if (vpSize.w < 768) return 0.86;
+    if (vpSize.w < 1024) return 0.94;
+    return 1;
+  }, [vpSize.w]);
+
+  const computedFontSize = Math.round(
+    (compact ? Math.max(16, settings.fontSize - 4) : settings.fontSize) *
+      responsiveScale *
+      settings.pageZoom,
+  );
+
+  const computedLineHeight =
+    vpSize.h < 720
+      ? Math.max(1.65, settings.lineHeight - 0.16)
+      : settings.lineHeight;
+
+  const activeWeight = settings.fontWeight || 500;
+  const weightStrokePx = Math.max(0, ((activeWeight - 400) / 400) * 0.65);
+  const weightVars = {
+    fontWeight: activeWeight,
+    '--quran-stroke': weightStrokePx > 0 ? `${weightStrokePx.toFixed(2)}px` : '0px',
+  } as React.CSSProperties;
+
+  const handleCopyVerse = (verse: QuranVerse) => {
+    const text =
+      settings.scriptType === 'imlaei'
+        ? verse.textImlaei
+        : settings.scriptType === 'indopak'
+          ? verse.textIndopak
+          : verse.textUthmani;
+    const surah = SURAHS.find((s) => s.id === verse.surahId);
+    const formatted = `﴿${text}﴾ [سورة ${surah?.nameArabic || ''}: ${verse.verseNumber}]`;
+    if (navigator.share) {
+      navigator.share({ text: formatted }).catch(() => {
+        navigator.clipboard?.writeText(formatted);
+      });
+    } else {
+      navigator.clipboard?.writeText(formatted);
+    }
+    setCopiedKey(verse.verseKey);
+    window.setTimeout(() => setCopiedKey(null), 1500);
+  };
+
+  const renderWordText = (word: QuranWord) => {
+    if (settings.scriptType === 'imlaei') return word.textImlaei;
+    if (settings.scriptType === 'indopak') return word.textIndopak;
+    return word.textUthmani;
+  };
+
+  const renderVerseText = (verse: QuranVerse) => {
+    if (settings.scriptType === 'tajweed' && verse.textTajweed) {
+      const segments = parseTajweedMarkup(verse.textTajweed);
+      return (
+        <>
+          {segments.map((seg, idx) => {
+            const color = seg.rule
+              ? getTajweedRuleColor(seg.rule, theme.isDark)
+              : undefined;
+            return (
+              <span key={idx} style={color ? { color } : undefined}>
+                {seg.text}
+              </span>
+            );
+          })}
+        </>
+      );
+    }
+
+    if (settings.showWordMeaningsOnHover && verse.words.length > 0) {
+      return (
+        <>
+          {verse.words
+            .filter((w) => w.charTypeName !== 'end')
+            .map((word) => {
+              const isWordHovered =
+                hoveredWord?.id === word.id &&
+                hoveredWord?.verseKey === word.verseKey;
+              return (
+                <span
+                  key={`${verse.verseKey}-${word.position}`}
+                  onMouseEnter={() => setHoveredWord(word)}
+                  onMouseLeave={() => setHoveredWord(null)}
+                  className="inline rounded px-[2px] transition-colors duration-150 cursor-pointer"
+                  style={{
+                    backgroundColor: isWordHovered
+                      ? theme.wordHighlight
+                      : 'transparent',
+                  }}
+                >
+                  {renderWordText(word)}{' '}
+                </span>
+              );
+            })}
+        </>
+      );
+    }
+
+    if (settings.scriptType === 'imlaei') return stripEndDigits(verse.textImlaei);
+    if (settings.scriptType === 'indopak') return stripEndDigits(verse.textIndopak);
+    return stripEndDigits(verse.textUthmani);
+  };
+
+  const surahSections = useMemo(() => {
+    const sections: {
+      surahId: number;
+      showHeader: boolean;
+      verses: QuranVerse[];
+    }[] = [];
+
+    for (const v of pageData.verses) {
+      const last = sections[sections.length - 1];
+      if (!last || last.surahId !== v.surahId) {
+        sections.push({
+          surahId: v.surahId,
+          showHeader: v.verseNumber === 1,
+          verses: [v],
+        });
+      } else {
+        last.verses.push(v);
+      }
+    }
+    return sections;
+  }, [pageData.verses]);
+
+  // Strict containment 15-line Madinah Mushaf layout
+  const renderMadinahLines = () => {
+    if (surahSections.length > 1 || settings.scriptType === 'tajweed') {
+      return renderFlowingSections();
+    }
+
+    const banners: React.ReactNode[] = [];
+    const linesMap = new Map<
+      number,
+      { word: QuranWord; verse: QuranVerse }[]
+    >();
+
+    for (const v of pageData.verses) {
+      if (v.verseNumber === 1) {
+        const surah = SURAHS.find((s) => s.id === v.surahId);
+        if (surah) {
+          banners.push(
+            <SurahBanner
+              key={`banner-${v.surahId}`}
+              surah={surah}
+              theme={theme}
+              fontFamily={fontOption.fontFamily}
+              showBismillah={surah.bismillahPre}
+            />,
+          );
+        }
+      }
+
+      for (const w of v.words) {
+        const ln = w.lineNumber || 1;
+        if (!linesMap.has(ln)) linesMap.set(ln, []);
+        linesMap.get(ln)!.push({ word: w, verse: v });
+      }
+    }
+
+    const sortedLineNumbers = Array.from(linesMap.keys()).sort((a, b) => a - b);
+    const isFatihah = pageData.pageNumber === 1;
+
+    return (
+      <div className="w-full max-w-full overflow-hidden space-y-1">
+        {banners}
+        <div
+          className={`quran-weight-stroke w-full max-w-full flex flex-col ${
+            isFatihah ? 'items-center text-center py-1' : 'items-stretch'
+          }`}
+          style={{
+            fontFamily: fontOption.fontFamily,
+            fontSize: `${computedFontSize}px`,
+            lineHeight: computedLineHeight,
+            ...weightVars,
+          }}
+        >
+          {sortedLineNumbers.map((lineNo) => {
+            const tokens = linesMap.get(lineNo) || [];
+            const firstKey = tokens[0]?.verse.verseKey;
+            return (
+              <div
+                key={`line-${lineNo}`}
+                className={`quran-text-render w-full max-w-full break-words ${
+                  isFatihah ? 'text-center' : 'text-justify'
+                }`}
+                style={{
+                  textAlignLast: isFatihah ? 'center' : 'justify',
+                }}
+              >
+                {tokens.map(({ word, verse }, idx) => {
+                  const isActive =
+                    activeVerseKey === verse.verseKey ||
+                    playingVerseKey === verse.verseKey;
+                  const isHovered =
+                    hoveredWord?.id === word.id &&
+                    hoveredWord?.verseKey === word.verseKey;
+
+                  const attachKey =
+                    idx === 0 || word.verseKey !== firstKey
+                      ? verse.verseKey
+                      : undefined;
+
+                  if (word.charTypeName === 'end') {
+                    return (
+                      <button
+                        key={`end-${verse.verseKey}-${idx}`}
+                        type="button"
+                        data-verse-key={attachKey}
+                        onPointerDown={(e) => handleVersePointerDown(e, verse)}
+                        onPointerMove={handleVersePointerMove}
+                        onPointerUp={(e) => handleVersePointerUp(e, verse)}
+                        onPointerCancel={clearHoldTimer}
+                        onDoubleClick={(e) => handleVerseDoubleClick(e, verse)}
+                        onContextMenu={(e) => handleVerseContextMenu(e, verse)}
+                        className="inline-flex items-center align-middle focus-visible:outline-2 rounded cursor-pointer"
+                      >
+                        <AyahRosette
+                          verseNumber={verse.verseNumber}
+                          theme={theme}
+                          isActive={isActive}
+                        />
+                      </button>
+                    );
+                  }
+
+                  const nonEndWords = verse.words.filter(
+                    (w) => w.charTypeName !== 'end',
+                  );
+                  const isLastWordOfVerse =
+                    word.position === nonEndWords.length &&
+                    !verse.words.some((w) => w.charTypeName === 'end');
+
+                  return (
+                    <React.Fragment
+                      key={`w-${verse.verseKey}-${word.position}-${idx}`}
+                    >
+                      <span
+                        data-verse-key={attachKey}
+                        onPointerDown={(e) => handleVersePointerDown(e, verse)}
+                        onPointerMove={handleVersePointerMove}
+                        onPointerUp={(e) => handleVersePointerUp(e, verse)}
+                        onPointerCancel={clearHoldTimer}
+                        onDoubleClick={(e) => handleVerseDoubleClick(e, verse)}
+                        onContextMenu={(e) => handleVerseContextMenu(e, verse)}
+                        onMouseEnter={() =>
+                          settings.showWordMeaningsOnHover && setHoveredWord(word)
+                        }
+                        onMouseLeave={() =>
+                          settings.showWordMeaningsOnHover && setHoveredWord(null)
+                        }
+                        className="cursor-pointer rounded-md px-[2px] transition-all duration-200 select-none sm:select-text"
+                        style={{
+                          backgroundColor: isHovered
+                            ? theme.wordHighlight
+                            : isActive
+                              ? theme.ayahHighlight
+                              : 'transparent',
+                          textShadow: isActive
+                            ? theme.isDark
+                              ? '0 0 10px rgba(255, 240, 195, 0.34)'
+                              : '0 0 8px rgba(197, 155, 56, 0.28)'
+                            : 'none',
+                        }}
+                      >
+                        {renderWordText(word)}
+                      </span>{' '}
+                      {isLastWordOfVerse && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => handleVersePointerDown(e, verse)}
+                          onPointerMove={handleVersePointerMove}
+                          onPointerUp={(e) => handleVersePointerUp(e, verse)}
+                          onPointerCancel={clearHoldTimer}
+                          onDoubleClick={(e) => handleVerseDoubleClick(e, verse)}
+                          onContextMenu={(e) => handleVerseContextMenu(e, verse)}
+                          className="inline-flex items-center align-middle cursor-pointer"
+                        >
+                          <AyahRosette
+                            verseNumber={verse.verseNumber}
+                            theme={theme}
+                            isActive={isActive}
+                          />
+                        </button>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const renderFlowingSections = () => {
+    const isFatihah = pageData.pageNumber === 1;
+    return (
+      <div className="w-full max-w-full overflow-hidden space-y-2">
+        {surahSections.map((sec, sIdx) => {
+          const surah = SURAHS.find((s) => s.id === sec.surahId);
+          return (
+            <div key={`${sec.surahId}-${sIdx}`} className="w-full max-w-full">
+              {sec.showHeader && surah && (
+                <SurahBanner
+                  surah={surah}
+                  theme={theme}
+                  fontFamily={fontOption.fontFamily}
+                  showBismillah={surah.bismillahPre}
+                />
+              )}
+              <div
+                className={`quran-text-render quran-weight-stroke w-full max-w-full break-words ${
+                  isFatihah ? 'text-center' : 'text-justify'
+                }`}
+                style={{
+                  fontFamily: fontOption.fontFamily,
+                  fontSize: `${computedFontSize}px`,
+                  lineHeight: computedLineHeight,
+                  textAlignLast: isFatihah ? 'center' : 'right',
+                  ...weightVars,
+                }}
+              >
+                {sec.verses.map((verse) => {
+                  const isActive =
+                    activeVerseKey === verse.verseKey ||
+                    playingVerseKey === verse.verseKey;
+                  return (
+                    <React.Fragment key={verse.verseKey}>
+                      <span
+                        data-verse-key={verse.verseKey}
+                        onPointerDown={(e) => handleVersePointerDown(e, verse)}
+                        onPointerMove={handleVersePointerMove}
+                        onPointerUp={(e) => handleVersePointerUp(e, verse)}
+                        onPointerCancel={clearHoldTimer}
+                        onDoubleClick={(e) => handleVerseDoubleClick(e, verse)}
+                        onContextMenu={(e) => handleVerseContextMenu(e, verse)}
+                        className="cursor-pointer ayah-highlight-glow transition-all duration-300 select-none sm:select-text"
+                        style={{
+                          backgroundColor: isActive
+                            ? theme.ayahHighlight
+                            : 'transparent',
+                          boxShadow: isActive ? theme.ayahGlow : 'none',
+                          textShadow: isActive
+                            ? theme.isDark
+                              ? '0 0 10px rgba(255, 240, 195, 0.34)'
+                              : '0 0 8px rgba(197, 155, 56, 0.28)'
+                            : 'none',
+                        }}
+                      >
+                        {renderVerseText(verse)}
+                      </span>
+                      <button
+                        type="button"
+                        onPointerDown={(e) => handleVersePointerDown(e, verse)}
+                        onPointerMove={handleVersePointerMove}
+                        onPointerUp={(e) => handleVersePointerUp(e, verse)}
+                        onPointerCancel={clearHoldTimer}
+                        onDoubleClick={(e) => handleVerseDoubleClick(e, verse)}
+                        onContextMenu={(e) => handleVerseContextMenu(e, verse)}
+                        className="inline-flex items-center align-middle cursor-pointer"
+                      >
+                        <AyahRosette
+                          verseNumber={verse.verseNumber}
+                          theme={theme}
+                          isActive={isActive}
+                        />
+                      </button>{' '}
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderStudyCards = () => {
+    return (
+      <div
+        className="w-full max-w-full overflow-hidden divide-y"
+        style={{ borderColor: theme.surfaceBorder }}
+      >
+        {surahSections.map((sec, sIdx) => {
+          const surah = SURAHS.find((s) => s.id === sec.surahId);
+          return (
+            <div
+              key={`study-${sec.surahId}-${sIdx}`}
+              className="py-2 first:pt-0 w-full max-w-full"
+            >
+              {sec.showHeader && surah && (
+                <SurahBanner
+                  surah={surah}
+                  theme={theme}
+                  fontFamily={fontOption.fontFamily}
+                  showBismillah={surah.bismillahPre}
+                />
+              )}
+              <div
+                className="divide-y"
+                style={{ borderColor: theme.surfaceBorder }}
+              >
+                {sec.verses.map((verse) => {
+                  const isActive =
+                    activeVerseKey === verse.verseKey ||
+                    playingVerseKey === verse.verseKey;
+                  const isBookmarked = bookmarkedKeys.has(verse.verseKey);
+
+                  return (
+                    <div
+                      key={verse.verseKey}
+                      data-verse-key={verse.verseKey}
+                      onDoubleClick={(e) => handleVerseDoubleClick(e, verse)}
+                      className="py-3.5 px-2.5 sm:px-3.5 rounded-lg cursor-pointer transition-all duration-200 w-full max-w-full overflow-hidden"
+                      style={{
+                        backgroundColor: isActive
+                          ? theme.ayahHighlight
+                          : 'transparent',
+                        boxShadow: isActive ? theme.ayahGlow : 'none',
+                        borderColor: theme.surfaceBorder,
+                      }}
+                    >
+                      <div
+                        className="quran-text-render quran-weight-stroke leading-loose text-right break-words"
+                        style={{
+                          fontFamily: fontOption.fontFamily,
+                          fontSize: `${computedFontSize}px`,
+                          lineHeight: computedLineHeight,
+                          ...weightVars,
+                        }}
+                      >
+                        {renderVerseText(verse)}
+                        <AyahRosette
+                          verseNumber={verse.verseNumber}
+                          theme={theme}
+                          isActive={isActive}
+                        />
+                      </div>
+
+                      <div
+                        className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        style={{ color: theme.mutedText }}
+                      >
+                        <span className="tabular-nums">
+                          سورة {surah?.nameArabic} · آية{' '}
+                          {toArabicIndicDigits(verse.verseNumber)}
+                        </span>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onPlayVerse(verse);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer"
+                            style={{
+                              borderColor: theme.surfaceBorder,
+                              color:
+                                playingVerseKey === verse.verseKey
+                                  ? theme.accent
+                                  : theme.uiText,
+                            }}
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                            <span>تلاوة</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenTafsir(verse);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer"
+                            style={{
+                              borderColor: theme.surfaceBorder,
+                              color: theme.uiText,
+                            }}
+                          >
+                            <BookOpen className="w-3.5 h-3.5" />
+                            <span>التفسير</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleBookmark(verse);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer"
+                            style={{
+                              borderColor: theme.surfaceBorder,
+                              color: isBookmarked
+                                ? theme.goldAccent
+                                : theme.uiText,
+                            }}
+                          >
+                            <Bookmark
+                              className="w-3.5 h-3.5"
+                              fill={isBookmarked ? 'currentColor' : 'none'}
+                            />
+                            <span>{isBookmarked ? 'محفوظة' : 'حفظ'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCopyVerse(verse);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer"
+                            style={{
+                              borderColor: theme.surfaceBorder,
+                              color: theme.uiText,
+                            }}
+                          >
+                            {copiedKey === verse.verseKey ? (
+                              <Check className="w-3.5 h-3.5" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {copiedKey === verse.verseKey ? 'تم' : 'نسخ'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const popoverSurah = popoverVerse
+    ? SURAHS.find((s) => s.id === popoverVerse.surahId)
+    : null;
+  const isPopoverBookmarked = popoverVerse
+    ? bookmarkedKeys.has(popoverVerse.verseKey)
+    : false;
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative w-full max-w-full h-full flex flex-col overflow-hidden"
+      onClick={() => {
+        if (popoverVerseKey) onDismissPopover();
+      }}
+    >
+      <MushafPageFrame
+        borderId={settings.borderId}
+        theme={theme}
+        pageNumber={pageData.pageNumber}
+        surahName={primarySurah.nameArabic}
+        juzName={juzInfo.nameAr}
+        pureFocusMode={settings.pureFocusMode}
+        pageZoom={settings.pageZoom}
+        bookSpineSide={bookSpineSide}
+        showControlsInFrame={showControlsInFrame}
+        onOpenSearch={onOpenSearch}
+        onOpenJuz={onOpenJuz}
+        onOpenMenu={onOpenMenu}
+        onPrevPage={onPrevPage}
+        onNextPage={onNextPage}
+        onToggleFocus={onToggleFocus}
+        onZoomIn={onZoomIn}
+        onZoomOut={onZoomOut}
+        compact={compact}
+      >
+        {settings.layoutStyle === 'study' || settings.viewMode === '2d-study'
+          ? renderStudyCards()
+          : settings.layoutStyle === 'lines'
+            ? renderMadinahLines()
+            : renderFlowingSections()}
+
+        {settings.scriptType === 'tajweed' && <TajweedLegendBar theme={theme} />}
+
+        {settings.showWordMeaningsOnHover && hoveredWord && (
+          <div
+            className="mt-2 px-3 py-1.5 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs"
+            style={{
+              backgroundColor: theme.surfaceBg,
+              borderColor: theme.surfaceBorder,
+              color: theme.uiText,
+            }}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className="text-base font-semibold"
+                style={{ fontFamily: fontOption.fontFamily, color: theme.accent }}
+              >
+                {hoveredWord.textUthmani}
+              </span>
+              <span style={{ color: theme.mutedText }}>·</span>
+              <span className="truncate" style={{ color: theme.mutedText }}>
+                الإملائي:{' '}
+                <strong style={{ color: theme.uiText }}>
+                  {hoveredWord.textImlaei}
+                </strong>
+              </span>
+            </div>
+            <span className="tabular-nums shrink-0" style={{ color: theme.mutedText }}>
+              آية {hoveredWord.verseKey}
+            </span>
+          </div>
+        )}
+
+      </MushafPageFrame>
+
+      {/* Instant Visible Modal for Imlaei Script & Word-by-Word Breakdown */}
+      {imlaeiVerse && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55"
+          onClick={() => setImlaeiVerse(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg max-h-[82vh] flex flex-col rounded-2xl border-2 shadow-2xl overflow-hidden"
+            style={{
+              backgroundColor: theme.surfaceBg,
+              borderColor: theme.goldAccent,
+              color: theme.uiText,
+            }}
+          >
+            <div
+              className="px-4 py-3 flex items-center justify-between gap-2 border-b shrink-0"
+              style={{ borderColor: theme.surfaceBorder, backgroundColor: theme.pageBg }}
+            >
+              <h3 className="text-sm font-bold" style={{ color: theme.accent }}>
+                الرسم الإملائي والكلمات · آية {toArabicIndicDigits(imlaeiVerse.verseNumber)}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setImlaeiVerse(null)}
+                aria-label="إغلاق"
+                className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer"
+                style={{ borderColor: theme.surfaceBorder, color: theme.uiText }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              <div
+                className="p-3 rounded-xl border"
+                style={{ backgroundColor: theme.pageBg, borderColor: theme.surfaceBorder }}
+              >
+                <div className="text-[11px] font-bold mb-1" style={{ color: theme.mutedText }}>
+                  النص بالرسم الإملائي الواضح:
+                </div>
+                <p className="text-base sm:text-lg leading-8 font-medium">
+                  {stripEndDigits(imlaeiVerse.textImlaei)}
+                </p>
+              </div>
+
+              {imlaeiVerse.words.filter((w) => w.charTypeName !== 'end').length > 0 && (
+                <div>
+                  <div className="text-xs font-bold mb-2" style={{ color: theme.accent }}>
+                    تفصيل كلمات الآية (العثماني مقابل الإملائي):
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {imlaeiVerse.words
+                      .filter((w) => w.charTypeName !== 'end')
+                      .map((w) => (
+                        <div
+                          key={`${imlaeiVerse.verseKey}-word-${w.position}`}
+                          className="p-2 rounded-xl border text-center"
+                          style={{
+                            backgroundColor: theme.pageBg,
+                            borderColor: theme.surfaceBorder,
+                          }}
+                        >
+                          <div
+                            className="text-base font-bold quran-text-render"
+                            style={{ fontFamily: fontOption.fontFamily, color: theme.inkColor }}
+                          >
+                            {w.textUthmani}
+                          </div>
+                          <div
+                            className="text-[11px] mt-0.5 pt-0.5 border-t"
+                            style={{ borderColor: theme.surfaceBorder, color: theme.mutedText }}
+                          >
+                            {w.textImlaei}
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Long-Press Floating Contextual Ayah Action Popover */}
+      {popoverVerse && settings.viewMode !== '2d-study' && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed inset-x-0 bottom-24 z-40 flex justify-center px-4 pointer-events-none"
+        >
+          <div
+            className="pointer-events-auto w-full max-w-[260px] rounded-2xl border-2 shadow-2xl overflow-hidden"
+            style={{
+              backgroundColor: theme.surfaceBg,
+              borderColor: theme.accent,
+              color: theme.uiText,
+            }}
+          >
+            <div
+              className="px-3.5 py-2 flex items-center justify-between text-xs font-bold border-b"
+              style={{
+                backgroundColor: theme.ayahHighlight,
+                borderColor: theme.surfaceBorder,
+                color: theme.accent,
+              }}
+            >
+              <span>
+                سورة {popoverSurah?.nameArabic} · آية{' '}
+                {toArabicIndicDigits(popoverVerse.verseNumber)}
+              </span>
+              <button
+                type="button"
+                onClick={onDismissPopover}
+                aria-label="إغلاق القائمة"
+                className="p-0.5 rounded cursor-pointer"
+                style={{ color: theme.mutedText }}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div
+              className="divide-y text-xs sm:text-sm font-medium"
+              style={{ borderColor: theme.surfaceBorder }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenTafsir(popoverVerse);
+                  onDismissPopover();
+                }}
+                className="w-full px-4 py-2.5 flex items-center justify-between hover:opacity-80 cursor-pointer"
+              >
+                <span>تفسير</span>
+                <BookOpen className="w-4 h-4" style={{ color: theme.accent }} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setImlaeiVerse(popoverVerse);
+                  onDismissPopover();
+                }}
+                className="w-full px-4 py-2.5 flex items-center justify-between hover:opacity-80 cursor-pointer"
+              >
+                <span>الرسم الإملائي والكلمات</span>
+                <FileText className="w-4 h-4" style={{ color: theme.accent }} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleBookmark(popoverVerse);
+                  onDismissPopover();
+                }}
+                className="w-full px-4 py-2.5 flex items-center justify-between hover:opacity-80 cursor-pointer"
+              >
+                <span>
+                  {isPopoverBookmarked ? 'إزالة العلامة المرجعية' : 'علامة مرجعية'}
+                </span>
+                <Bookmark
+                  className="w-4 h-4"
+                  style={{
+                    color: isPopoverBookmarked ? theme.goldAccent : theme.accent,
+                  }}
+                  fill={isPopoverBookmarked ? 'currentColor' : 'none'}
+                />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onPlayVerse(popoverVerse);
+                  onDismissPopover();
+                }}
+                className="w-full px-4 py-2.5 flex items-center justify-between hover:opacity-80 cursor-pointer"
+              >
+                <span>الاستماع للآيات</span>
+                <Play className="w-4 h-4" style={{ color: theme.accent }} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  handleCopyVerse(popoverVerse);
+                  onDismissPopover();
+                }}
+                className="w-full px-4 py-2.5 flex items-center justify-between hover:opacity-80 cursor-pointer"
+              >
+                <span>
+                  {copiedKey === popoverVerse.verseKey
+                    ? 'تم النسخ'
+                    : 'مشاركة / نسخ'}
+                </span>
+                <Share2 className="w-4 h-4" style={{ color: theme.accent }} />
+              </button>
+
+              {onOpenMenu && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDismissPopover();
+                    onOpenMenu();
+                  }}
+                  className="w-full px-4 py-2.5 flex items-center justify-between hover:opacity-80 cursor-pointer"
+                >
+                  <span>الإعدادات والسمات</span>
+                  <Settings className="w-4 h-4" style={{ color: theme.accent }} />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

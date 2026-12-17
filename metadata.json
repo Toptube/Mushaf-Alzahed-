@@ -1,0 +1,6 @@
+{
+  "name": "مصحف الزاهد الميسر",
+  "description": "مصحف رقمي تفاعلي ثلاثي وثنائي الأبعاد يجمع أرقى سمات المصاحف والخطوط العربية والإطارات الزخرفية ضمن موسوعة الزاهد.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

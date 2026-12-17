@@ -1,0 +1,355 @@
+import { FALLBACK_PAGES, SURAHS } from '../data/quranFallback';
+import { RECITERS } from '../data/themes';
+import {
+  MushafPageData,
+  QuranVerse,
+  QuranWord,
+  SearchResultItem,
+} from '../types/mushaf';
+
+const pageCache = new Map<number, MushafPageData>();
+const tafsirCache = new Map<string, string>();
+
+const QURAN_COM_BASE = 'https://api.quran.com/api/v4';
+const ALQURAN_CLOUD_BASE = 'https://api.alquran.cloud/v1';
+
+/**
+ * Strips any trailing end-of-ayah glyph (۝) or verse digits returned by APIs
+ * so our ornate AyahRosette medallion never renders a duplicate number.
+ */
+function stripTrailingVerseNumber(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/<(?:span|tajweed)\s+class=["']?end["']?[^>]*>[\s\S]*?<\/(?:span|tajweed)>/gi, '')
+    .replace(/[\s\u06DD\u0660-\u0669\u06F0-\u06F90-9۝]+$/g, '')
+    .trim();
+}
+
+interface QuranComWordRaw {
+  id: number;
+  position: number;
+  char_type_name?: string;
+  line_number?: number;
+  text_uthmani?: string;
+  text_imlaei?: string;
+  text_indopak?: string;
+  audio_url?: string;
+  translation?: { text?: string };
+  transliteration?: { text?: string };
+}
+
+interface QuranComVerseRaw {
+  id: number;
+  verse_key: string;
+  page_number?: number;
+  juz_number?: number;
+  hizb_number?: number;
+  text_uthmani?: string;
+  text_imlaei?: string;
+  text_indopak?: string;
+  text_uthmani_tajweed?: string;
+  words?: QuranComWordRaw[];
+}
+
+export async function fetchMushafPage(pageNumber: number): Promise<MushafPageData> {
+  const safePage = Math.max(1, Math.min(604, Math.round(pageNumber)));
+  if (pageCache.has(safePage)) {
+    return pageCache.get(safePage)!;
+  }
+
+  try {
+    const url = `${QURAN_COM_BASE}/verses/by_page/${safePage}?language=ar&words=true&word_fields=text_uthmani,text_imlaei,text_indopak,line_number,audio_url&fields=text_uthmani,text_imlaei,text_indopak,text_uthmani_tajweed,page_number,juz_number,hizb_number&per_page=50`;
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Quran.com API error ${response.status}`);
+    }
+    const json = await response.json();
+    const rawVerses: QuranComVerseRaw[] = json.verses || [];
+    if (rawVerses.length === 0) {
+      throw new Error('Empty verses returned');
+    }
+
+    const verses: QuranVerse[] = rawVerses.map((v) => {
+      const [surahStr, ayahStr] = v.verse_key.split(':');
+      const surahId = Number(surahStr);
+      const verseNumber = Number(ayahStr);
+      const words: QuranWord[] = (v.words || []).map((w) => ({
+        id: w.id,
+        position: w.position,
+        charTypeName:
+          w.char_type_name === 'end'
+            ? 'end'
+            : w.char_type_name === 'pause'
+              ? 'pause'
+              : 'word',
+        lineNumber: w.line_number || 1,
+        textUthmani: w.text_uthmani || '',
+        textImlaei: w.text_imlaei || w.text_uthmani || '',
+        textIndopak: w.text_indopak || w.text_uthmani || '',
+        translationAr: w.translation?.text,
+        transliteration: w.transliteration?.text,
+        audioUrl: w.audio_url
+          ? `https://audio.qurancdn.com/${w.audio_url}`
+          : undefined,
+        verseKey: v.verse_key,
+      }));
+
+      return {
+        id: v.id,
+        verseKey: v.verse_key,
+        surahId,
+        verseNumber,
+        pageNumber: v.page_number || safePage,
+        juzNumber: v.juz_number || 1,
+        hizbNumber: v.hizb_number || 1,
+        textUthmani: stripTrailingVerseNumber(v.text_uthmani || ''),
+        textImlaei: stripTrailingVerseNumber(v.text_imlaei || v.text_uthmani || ''),
+        textIndopak: stripTrailingVerseNumber(v.text_indopak || v.text_uthmani || ''),
+        textTajweed: v.text_uthmani_tajweed
+          ? v.text_uthmani_tajweed.replace(
+              /<(?:span|tajweed)\s+class=["']?end["']?[^>]*>[\s\S]*?<\/(?:span|tajweed)>/gi,
+              '',
+            )
+          : undefined,
+        words,
+      };
+    });
+
+    const pageData: MushafPageData = {
+      pageNumber: safePage,
+      juzNumber: verses[0]?.juzNumber || 1,
+      hizbNumber: verses[0]?.hizbNumber || 1,
+      verses,
+      source: 'api',
+    };
+    pageCache.set(safePage, pageData);
+    return pageData;
+  } catch {
+    // Fallback to AlQuran Cloud API if Quran.com fails
+    try {
+      const res = await fetch(`${ALQURAN_CLOUD_BASE}/page/${safePage}/quran-uthmani`);
+      if (!res.ok) throw new Error('AlQuran Cloud failed');
+      const data = await res.json();
+      const ayahs = data?.data?.ayahs || [];
+      if (ayahs.length > 0) {
+        const verses: QuranVerse[] = ayahs.map((a: any, idx: number) => {
+          const surahId = a.surah?.number || 1;
+          const verseNumber = a.numberInSurah || 1;
+          const verseKey = `${surahId}:${verseNumber}`;
+          const text = stripTrailingVerseNumber(a.text || '');
+          const parts = text ? text.split(/\s+/) : [];
+          return {
+            id: a.number || idx + 1,
+            verseKey,
+            surahId,
+            verseNumber,
+            pageNumber: safePage,
+            juzNumber: a.juz || 1,
+            hizbNumber: Math.ceil((a.hizbQuarter || 1) / 4),
+            textUthmani: text,
+            textImlaei: text,
+            textIndopak: text,
+            words: parts.map((w: string, wIdx: number) => ({
+              id: wIdx + 1,
+              position: wIdx + 1,
+              charTypeName: 'word' as const,
+              lineNumber: Math.min(15, 1 + Math.floor((idx * 3 + wIdx / 7))),
+              textUthmani: w,
+              textImlaei: w,
+              textIndopak: w,
+              verseKey,
+            })),
+          };
+        });
+        const pageData: MushafPageData = {
+          pageNumber: safePage,
+          juzNumber: verses[0]?.juzNumber || 1,
+          hizbNumber: verses[0]?.hizbNumber || 1,
+          verses,
+          source: 'api',
+        };
+        pageCache.set(safePage, pageData);
+        return pageData;
+      }
+    } catch {
+      // ignore and fall through to built-in fallback
+    }
+
+    if (FALLBACK_PAGES[safePage]) {
+      return FALLBACK_PAGES[safePage];
+    }
+    throw new Error('تعذر تحميل الصفحة حالياً، يرجى التحقق من الاتصال بالإنترنت.');
+  }
+}
+
+export function prefetchAdjacentPages(pageNumber: number): void {
+  const targets = [pageNumber + 1, pageNumber - 1].filter(
+    (p) => p >= 1 && p <= 604 && !pageCache.has(p),
+  );
+  targets.forEach((p) => {
+    fetchMushafPage(p).catch(() => {});
+  });
+}
+
+export type TafsirSourceId = 'ar.muyassar' | 'ar.jalalayn' | 'ar.baghawi';
+
+export async function fetchAyahTafsir(
+  verseKey: string,
+  edition: TafsirSourceId = 'ar.muyassar',
+): Promise<string> {
+  const cacheKey = `${edition}:${verseKey}`;
+  if (tafsirCache.has(cacheKey)) {
+    return tafsirCache.get(cacheKey)!;
+  }
+
+  try {
+    const res = await fetch(`${ALQURAN_CLOUD_BASE}/ayah/${verseKey}/${edition}`);
+    if (res.ok) {
+      const json = await res.json();
+      const text = json?.data?.text;
+      if (text) {
+        tafsirCache.set(cacheKey, text);
+        return text;
+      }
+    }
+  } catch {
+    // fallback below
+  }
+
+  // Try Quran.com tafsir Muyassar (id 16)
+  try {
+    const res = await fetch(`${QURAN_COM_BASE}/tafsirs/16/by_ayah/${verseKey}`);
+    if (res.ok) {
+      const json = await res.json();
+      const rawText: string = json?.tafsir?.text || '';
+      const clean = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      if (clean) {
+        tafsirCache.set(cacheKey, clean);
+        return clean;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return 'التفسير غير متاح حالياً دون اتصال؛ تصفح الآية بالرسم العثماني أو أعد المحاولة عند توفر الشبكة.';
+}
+
+export async function searchQuranText(query: string): Promise<SearchResultItem[]> {
+  const clean = query.trim();
+  if (!clean) return [];
+
+  try {
+    const res = await fetch(
+      `${ALQURAN_CLOUD_BASE}/search/${encodeURIComponent(clean)}/all/quran-simple-clean`,
+    );
+    if (res.ok) {
+      const json = await res.json();
+      const matches = json?.data?.matches || [];
+      return matches.slice(0, 30).map((m: any) => ({
+        verseKey: `${m.surah?.number}:${m.numberInSurah}`,
+        surahId: m.surah?.number || 1,
+        verseNumber: m.numberInSurah || 1,
+        text: m.text || '',
+      }));
+    }
+  } catch {
+    // fallback to Quran.com search
+  }
+
+  try {
+    const res = await fetch(
+      `${QURAN_COM_BASE}/search?q=${encodeURIComponent(clean)}&size=25&language=ar`,
+    );
+    if (res.ok) {
+      const json = await res.json();
+      const results = json?.search?.results || [];
+      return results.map((r: any) => {
+        const [s, a] = String(r.verse_key || '1:1').split(':');
+        return {
+          verseKey: r.verse_key,
+          surahId: Number(s) || 1,
+          verseNumber: Number(a) || 1,
+          text: String(r.text || '').replace(/<[^>]+>/g, ''),
+        };
+      });
+    }
+  } catch {
+    // ignore
+  }
+
+  return [];
+}
+
+export async function resolveVersePage(verseKey: string): Promise<number> {
+  try {
+    const res = await fetch(`${ALQURAN_CLOUD_BASE}/ayah/${verseKey}/quran-uthmani`);
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.data?.page) return Number(json.data.page);
+    }
+  } catch {
+    // ignore
+  }
+  return 1;
+}
+
+export function getGlobalAyahNumber(surahId: number, verseNumber: number): number {
+  let sum = 0;
+  for (const s of SURAHS) {
+    if (s.id < surahId) {
+      sum += s.versesCount;
+    } else {
+      break;
+    }
+  }
+  return sum + verseNumber;
+}
+
+export function getNextAyahCoordinates(
+  surahId: number,
+  verseNumber: number,
+): { surahId: number; verseNumber: number; verseKey: string } | null {
+  const surah = SURAHS.find((s) => s.id === surahId);
+  if (!surah) return null;
+  if (verseNumber < surah.versesCount) {
+    const nextV = verseNumber + 1;
+    return { surahId, verseNumber: nextV, verseKey: `${surahId}:${nextV}` };
+  }
+  const nextSurah = SURAHS.find((s) => s.id === surahId + 1);
+  if (!nextSurah) return null;
+  return { surahId: nextSurah.id, verseNumber: 1, verseKey: `${nextSurah.id}:1` };
+}
+
+export function getPreviousAyahCoordinates(
+  surahId: number,
+  verseNumber: number,
+): { surahId: number; verseNumber: number; verseKey: string } | null {
+  if (verseNumber > 1) {
+    const prevV = verseNumber - 1;
+    return { surahId, verseNumber: prevV, verseKey: `${surahId}:${prevV}` };
+  }
+  const prevSurah = SURAHS.find((s) => s.id === surahId - 1);
+  if (!prevSurah) return null;
+  return {
+    surahId: prevSurah.id,
+    verseNumber: prevSurah.versesCount,
+    verseKey: `${prevSurah.id}:${prevSurah.versesCount}`,
+  };
+}
+
+export function getAyahAudioUrl(
+  surahId: number,
+  verseNumber: number,
+  reciterId: string,
+  useBackupCdn = false,
+): string {
+  const reciter = RECITERS.find((r) => r.id === reciterId) || RECITERS[0];
+  if (useBackupCdn) {
+    const globalId = getGlobalAyahNumber(surahId, verseNumber);
+    return `https://cdn.islamic.network/quran/audio/${reciter.bitrate}/${reciter.islamicNetworkSlug}/${globalId}.mp3`;
+  }
+  const s = String(surahId).padStart(3, '0');
+  const a = String(verseNumber).padStart(3, '0');
+  return `https://everyayah.com/data/${reciter.everyAyahFolder}/${s}${a}.mp3`;
+}
