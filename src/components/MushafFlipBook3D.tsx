@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight } from 'lucide-react';
 import { toArabicIndicDigits } from '../data/quranFallback';
 import { fetchMushafPage } from '../services/quranApi';
 import {
@@ -7,6 +7,7 @@ import {
   MushafSettings,
   MushafTheme,
   QuranVerse,
+  QuranWord,
 } from '../types/mushaf';
 import { playPageFlipSound } from '../utils/pageSound';
 import { MushafPage2D } from './MushafPage2D';
@@ -21,14 +22,21 @@ interface MushafFlipBook3DProps {
   settings: MushafSettings;
   activeVerseKey: string | null;
   playingVerseKey: string | null;
+  activeWordPosition?: number | null;
   popoverVerseKey: string | null;
   bookmarkedKeys: Set<string>;
+  riwayahTexts?: Record<string, string>;
   hideFooterControls?: boolean;
   onSelectVerse: (verse: QuranVerse) => void;
   onDismissPopover: () => void;
   onOpenTafsir: (verse: QuranVerse) => void;
   onPlayVerse: (verse: QuranVerse) => void;
   onToggleBookmark: (verse: QuranVerse) => void;
+  onInspectWord?: (word: QuranWord, verse: QuranVerse) => void;
+  onOpenMutashabihat?: (verse: QuranVerse) => void;
+  onOpenStudio?: (verse: QuranVerse) => void;
+  onCycleAutoScroll?: () => void;
+  onResetRiwayah?: () => void;
   onNextSpread: () => void;
   onPrevSpread: () => void;
   onOpenSearch?: () => void;
@@ -61,14 +69,21 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
   settings,
   activeVerseKey,
   playingVerseKey,
+  activeWordPosition = null,
   popoverVerseKey,
   bookmarkedKeys,
+  riwayahTexts,
   hideFooterControls = false,
   onSelectVerse,
   onDismissPopover,
   onOpenTafsir,
   onPlayVerse,
   onToggleBookmark,
+  onInspectWord,
+  onOpenMutashabihat,
+  onOpenStudio,
+  onCycleAutoScroll,
+  onResetRiwayah,
   onNextSpread,
   onPrevSpread,
   onOpenSearch,
@@ -82,6 +97,8 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
 }) => {
   const bookRef = useRef<HTMLDivElement | null>(null);
   const animFrameRef = useRef<number>(0);
+  const [coverClosed, setCoverClosed] = useState(false);
+  const [coverOpening, setCoverOpening] = useState(false);
 
   const [flip, setFlip] = useState<FlipAnimState>({
     active: false,
@@ -471,8 +488,10 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
                 settings={settings}
                 activeVerseKey={activeVerseKey}
                 playingVerseKey={playingVerseKey}
+                activeWordPosition={activeWordPosition}
                 popoverVerseKey={popoverVerseKey}
                 bookmarkedKeys={bookmarkedKeys}
+                riwayahTexts={riwayahTexts}
                 bookSpineSide="right"
                 hideFooterControls={hideFooterControls}
                 onSelectVerse={onSelectVerse}
@@ -480,6 +499,11 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
                 onOpenTafsir={onOpenTafsir}
                 onPlayVerse={onPlayVerse}
                 onToggleBookmark={onToggleBookmark}
+                onInspectWord={onInspectWord}
+                onOpenMutashabihat={onOpenMutashabihat}
+                onOpenStudio={onOpenStudio}
+                onCycleAutoScroll={onCycleAutoScroll}
+                onResetRiwayah={onResetRiwayah}
                 onOpenSearch={onOpenSearch}
                 onOpenJuz={onOpenJuz}
                 onOpenMenu={onOpenMenu}
@@ -542,8 +566,10 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
                 settings={settings}
                 activeVerseKey={activeVerseKey}
                 playingVerseKey={playingVerseKey}
+                activeWordPosition={activeWordPosition}
                 popoverVerseKey={popoverVerseKey}
                 bookmarkedKeys={bookmarkedKeys}
+                riwayahTexts={riwayahTexts}
                 bookSpineSide="left"
                 hideFooterControls={hideFooterControls}
                 onSelectVerse={onSelectVerse}
@@ -551,6 +577,11 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
                 onOpenTafsir={onOpenTafsir}
                 onPlayVerse={onPlayVerse}
                 onToggleBookmark={onToggleBookmark}
+                onInspectWord={onInspectWord}
+                onOpenMutashabihat={onOpenMutashabihat}
+                onOpenStudio={onOpenStudio}
+                onCycleAutoScroll={onCycleAutoScroll}
+                onResetRiwayah={onResetRiwayah}
                 onOpenSearch={onOpenSearch}
                 onOpenJuz={onOpenJuz}
                 onOpenMenu={onOpenMenu}
@@ -717,11 +748,96 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
             </div>
           )}
         </div>
+
+        {/* Interactive 3D Embossed Gilded Leather Cover */}
+        {(coverClosed || coverOpening) && (
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => {
+              if (coverOpening) return;
+              if (settings.pageFlipSound) playPageFlipSound();
+              setCoverOpening(true);
+              window.setTimeout(() => {
+                setCoverClosed(false);
+                setCoverOpening(false);
+              }, 620);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                if (settings.pageFlipSound) playPageFlipSound();
+                setCoverOpening(true);
+                window.setTimeout(() => {
+                  setCoverClosed(false);
+                  setCoverOpening(false);
+                }, 620);
+              }
+            }}
+            className="absolute inset-0 z-50 rounded-2xl border-2 flex flex-col items-center justify-center p-6 text-center cursor-pointer transition-transform duration-600 ease-in-out"
+            style={{
+              background: theme.isDark
+                ? 'radial-gradient(circle at center, #1E3224 0%, #0E1B12 72%, #070E09 100%)'
+                : 'radial-gradient(circle at center, #2B4527 0%, #192C16 72%, #101D0E 100%)',
+              borderColor: theme.goldAccent,
+              transformOrigin: 'left center',
+              transform: coverOpening ? 'rotateY(-165deg)' : 'rotateY(0deg)',
+              backfaceVisibility: 'hidden',
+              boxShadow:
+                '0 25px 65px rgba(0,0,0,0.75), inset 0 0 0 10px rgba(201,167,78,0.18)',
+            }}
+          >
+            <div
+              className="w-full max-w-md h-full max-h-[440px] rounded-2xl border-2 p-6 flex flex-col items-center justify-between"
+              style={{
+                borderColor: theme.goldAccent,
+                boxShadow: 'inset 0 0 0 2px rgba(229, 195, 102, 0.35)',
+              }}
+            >
+              <div className="text-xs font-bold tracking-wider" style={{ color: '#F3DF98' }}>
+                بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ
+              </div>
+
+              <div
+                className="w-40 h-40 sm:w-48 sm:h-48 rounded-full border-2 flex flex-col items-center justify-center p-4 shadow-xl"
+                style={{
+                  borderColor: '#E5C366',
+                  background:
+                    'radial-gradient(circle, rgba(201,167,78,0.22) 0%, rgba(18,32,16,0.92) 72%)',
+                }}
+              >
+                <span
+                  className="text-xl sm:text-2xl font-bold"
+                  style={{
+                    fontFamily: 'var(--font-quran-amiri)',
+                    color: '#FAF0CA',
+                  }}
+                >
+                  الْقُرْآنُ الْكَرِيمُ
+                </span>
+                <span className="text-xs mt-1.5 font-semibold" style={{ color: '#DFC16D' }}>
+                  مصحف الزاهد الميسر
+                </span>
+              </div>
+
+              <div
+                className="px-4 py-2 rounded-full border text-xs font-bold"
+                style={{
+                  borderColor: '#E5C366',
+                  backgroundColor: 'rgba(201,167,78,0.18)',
+                  color: '#FAF0CA',
+                }}
+              >
+                اضغط لفتح المصحف الشريف
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Discrete Under-Book Spread Quick Flip Bar (hidden during audio bar playback) */}
       {!settings.pureFocusMode && !hideFooterControls && (
-        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-3 text-xs">
+        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2.5 text-xs">
           <button
             type="button"
             onClick={triggerPrevTurn}
@@ -759,6 +875,24 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
           >
             <span>التالية</span>
             <ChevronLeft className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (settings.pageFlipSound) playPageFlipSound();
+              setCoverOpening(false);
+              setCoverClosed(true);
+            }}
+            className="px-3 py-1.5 rounded-full border font-semibold inline-flex items-center gap-1 cursor-pointer"
+            style={{
+              backgroundColor: theme.pageBg,
+              borderColor: theme.goldAccent,
+              color: theme.accent,
+            }}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>غلاف المصحف</span>
           </button>
         </div>
       )}

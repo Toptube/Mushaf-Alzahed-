@@ -30,11 +30,15 @@ export function loadOfflineConfig(): OfflineConfig {
       const validThemes = Array.isArray(parsed.enabledThemeIds)
         ? parsed.enabledThemeIds.filter((id: ThemeId) => Boolean(MUSHAF_THEMES[id]))
         : ALL_THEME_IDS;
+      const upgradedThemes =
+        validThemes.length === 12
+          ? Array.from(new Set([...validThemes, ...ALL_THEME_IDS]))
+          : validThemes;
       return {
         ...DEFAULT_OFFLINE_CONFIG,
         ...parsed,
         enabledThemeIds:
-          validThemes.length > 0 ? validThemes : ALL_THEME_IDS,
+          upgradedThemes.length > 0 ? upgradedThemes : ALL_THEME_IDS,
       };
     }
   } catch {

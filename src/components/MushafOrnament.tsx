@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ArrowDown,
   BookOpen,
   ChevronLeft,
   ChevronRight,
@@ -24,6 +25,7 @@ interface MushafPageFrameProps {
   juzName: string;
   pureFocusMode: boolean;
   pageZoom?: number;
+  autoScrollSpeed?: number;
   bookSpineSide?: 'right' | 'left' | 'none';
   showControlsInFrame?: boolean;
   hideFooterControls?: boolean;
@@ -33,6 +35,7 @@ interface MushafPageFrameProps {
   onPrevPage?: () => void;
   onNextPage?: () => void;
   onToggleFocus?: () => void;
+  onCycleAutoScroll?: () => void;
   onZoomIn?: () => void;
   onZoomOut?: () => void;
   children: React.ReactNode;
@@ -101,6 +104,29 @@ function buildTazheebRibbonSvg(
     return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
   }
 
+  if (borderId === 'mihrab-nabawi') {
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'>
+      <rect width='48' height='48' fill='#0D452D'/>
+      <path d='M4 44 V22 Q24 2 44 22 V44' fill='#156241' stroke='${gold}' stroke-width='1.8'/>
+      <path d='M12 44 V26 Q24 12 36 26 V44' fill='none' stroke='#F3DF98' stroke-width='1.2'/>
+      <circle cx='24' cy='24' r='3.5' fill='${gold}'/>
+      <circle cx='6' cy='6' r='2' fill='${gold}'/>
+      <circle cx='42' cy='6' r='2' fill='${gold}'/>
+    </svg>`;
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+  }
+
+  if (borderId === 'maghribi-knot') {
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 44 44'>
+      <rect width='44' height='44' fill='#163E7A'/>
+      <rect x='3' y='3' width='38' height='38' fill='none' stroke='${gold}' stroke-width='1.6'/>
+      <rect x='11' y='11' width='22' height='22' fill='#1F529B' stroke='#F7DF9C' stroke-width='1.3' transform='rotate(45 22 22)'/>
+      <rect x='14' y='14' width='16' height='16' fill='#C57B1C' fill-opacity='0.82' stroke='#FAF0CA' stroke-width='1.1'/>
+      <circle cx='22' cy='22' r='3' fill='#FAF0CA'/>
+    </svg>`;
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+  }
+
   // royal-madinah default: vivid jewel-toned Medinan Tazheeb medallion tile
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 44 44'>
     <rect width='44' height='44' fill='${accent}' fill-opacity='0.28'/>
@@ -137,6 +163,39 @@ function CornerMedallion({
         : position === 'br'
           ? 'bottom-0.5 right-0.5 -scale-y-100'
           : 'bottom-0.5 left-0.5 -scale-x-100 -scale-y-100';
+
+  if (borderId === 'mihrab-nabawi') {
+    return (
+      <svg
+        viewBox="0 0 36 36"
+        className={`pointer-events-none absolute w-5 h-5 sm:w-6 sm:h-6 z-20 ${posClasses}`}
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M2 2 H26 Q14 14 2 26 Z"
+          fill="#115E3C"
+          stroke={gold}
+          strokeWidth="1.6"
+        />
+        <circle cx="8.5" cy="8.5" r="2.6" fill="#F9E7A8" />
+      </svg>
+    );
+  }
+
+  if (borderId === 'maghribi-knot') {
+    return (
+      <svg
+        viewBox="0 0 36 36"
+        className={`pointer-events-none absolute w-5 h-5 sm:w-6 sm:h-6 z-20 ${posClasses}`}
+        fill="none"
+        aria-hidden="true"
+      >
+        <rect x="2" y="2" width="18" height="18" fill="#163E7A" stroke={gold} strokeWidth="1.5" />
+        <rect x="6" y="6" width="10" height="10" fill="#C57B1C" stroke="#FAF0CA" strokeWidth="1" />
+      </svg>
+    );
+  }
 
   if (borderId === 'ottoman-floral') {
     return (
@@ -239,6 +298,7 @@ export const MushafPageFrame: React.FC<MushafPageFrameProps> = ({
   juzName,
   pureFocusMode,
   pageZoom = 1,
+  autoScrollSpeed = 0,
   bookSpineSide = 'none',
   showControlsInFrame = true,
   hideFooterControls = false,
@@ -248,6 +308,7 @@ export const MushafPageFrame: React.FC<MushafPageFrameProps> = ({
   onPrevPage,
   onNextPage,
   onToggleFocus,
+  onCycleAutoScroll,
   onZoomIn,
   onZoomOut,
   children,
@@ -255,6 +316,7 @@ export const MushafPageFrame: React.FC<MushafPageFrameProps> = ({
 }) => {
   const isGlass = theme.surfaceStyle === 'glass';
   const isParchment = theme.surfaceStyle === 'parchment';
+  const isMihrabArch = theme.surfaceStyle === 'mihrab-arch';
   const isMinimal = borderId === 'minimal-focus';
   const isFatihahOpening = pageNumber === 1 && !isMinimal;
 
@@ -283,14 +345,22 @@ export const MushafPageFrame: React.FC<MushafPageFrameProps> = ({
         ? '#1A4B73'
         : borderId === 'mamluk-geometric'
           ? '#6A4A23'
-          : theme.accent;
+          : borderId === 'mihrab-nabawi'
+            ? '#115E3C'
+            : borderId === 'maghribi-knot'
+              ? '#163E7A'
+              : theme.accent;
 
   const innerFrameRadius =
-    borderId === 'islamic-girih' || borderId === 'mamluk-geometric'
+    borderId === 'islamic-girih' ||
+    borderId === 'mamluk-geometric' ||
+    borderId === 'maghribi-knot'
       ? 'rounded-sm'
       : borderId === 'ottoman-floral' || borderId === 'andalusian-vine'
         ? 'rounded-2xl'
-        : 'rounded-lg';
+        : borderId === 'mihrab-nabawi'
+          ? 'rounded-t-[26px] rounded-b-lg'
+          : 'rounded-lg';
 
   return (
     <div
@@ -410,6 +480,22 @@ export const MushafPageFrame: React.FC<MushafPageFrameProps> = ({
           />
         )}
 
+        {/* Architectural Mihrab Arch Crest when using Rawda / Mihrab Theme */}
+        {isMihrabArch && !isMinimal && (
+          <div className="relative z-10 shrink-0 flex justify-center pt-1 pb-0.5 pointer-events-none">
+            <svg viewBox="0 0 280 28" className="w-48 sm:w-64 h-5 sm:h-6" fill="none" aria-hidden="true">
+              <path
+                d="M10 26 C55 26 95 6 140 2 C185 6 225 26 270 26"
+                stroke={theme.goldAccent}
+                strokeWidth="1.8"
+                fill={theme.accent}
+                fillOpacity="0.14"
+              />
+              <circle cx="140" cy="14" r="4" fill={theme.goldAccent} />
+            </svg>
+          </div>
+        )}
+
         <div
           data-mushaf-scroll="true"
           className="relative z-10 flex-1 min-h-0 w-full max-w-full overflow-y-auto overflow-x-hidden"
@@ -515,6 +601,22 @@ export const MushafPageFrame: React.FC<MushafPageFrameProps> = ({
                 ) : (
                   <Eye className="w-3.5 h-3.5" />
                 )}
+              </button>
+            )}
+            {!pureFocusMode && onCycleAutoScroll && (
+              <button
+                type="button"
+                onClick={onCycleAutoScroll}
+                title="التمرير التلقائي السلس أثناء القراءة"
+                className="h-7 sm:h-8 px-2 rounded-full border flex items-center justify-center gap-0.5 text-[10px] font-bold tabular-nums cursor-pointer"
+                style={{
+                  backgroundColor: autoScrollSpeed > 0 ? theme.accent : theme.pageBg,
+                  borderColor: theme.goldAccent,
+                  color: autoScrollSpeed > 0 ? theme.pageBg : theme.accent,
+                }}
+              >
+                <ArrowDown className="w-3 h-3" />
+                {autoScrollSpeed > 0 && <span>{toArabicIndicDigits(autoScrollSpeed)}×</span>}
               </button>
             )}
           </div>

@@ -4,12 +4,16 @@ export type LayoutStyle = 'lines' | 'flowing' | 'study';
 
 export type ScriptType = 'uthmani' | 'imlaei' | 'indopak' | 'tajweed';
 
+export type RiwayahId = 'hafs' | 'warsh' | 'qaloon' | 'shubah' | 'doori';
+
 export type BorderStyleId =
   | 'royal-madinah'
   | 'islamic-girih'
   | 'andalusian-vine'
   | 'ottoman-floral'
   | 'mamluk-geometric'
+  | 'mihrab-nabawi'
+  | 'maghribi-knot'
   | 'minimal-focus';
 
 export type ThemeId =
@@ -24,7 +28,13 @@ export type ThemeId =
   | 'calm-stone-eink'
   | 'makkah-kiswah-gold'
   | 'neo-islamic-glass'
-  | 'night-zayti-amber';
+  | 'night-zayti-amber'
+  | 'rawda-nabawi-mihrab'
+  | 'maghribi-qayrawan-cobalt'
+  | 'abbasid-kufic-parchment'
+  | 'makkah-haram-marble'
+  | 'tahajjud-amoled-black'
+  | 'custom-user-theme';
 
 export type FontId =
   | 'kfgqpc-hafs'
@@ -43,7 +53,18 @@ export type ThemeSurfaceStyle =
   | 'parchment'
   | 'girih'
   | 'glass'
-  | 'classic';
+  | 'classic'
+  | 'mihrab-arch'
+  | 'maghribi-qayrawan';
+
+export interface CustomThemeConfig {
+  isDark: boolean;
+  canvasBg: string;
+  pageBg: string;
+  inkColor: string;
+  accent: string;
+  goldAccent: string;
+}
 
 export interface MushafTheme {
   id: ThemeId;
@@ -95,6 +116,7 @@ export interface ReciterOption {
   everyAyahFolder: string;
   compactFolder: string;
   islamicNetworkSlug: string;
+  quranComRecitationId: number;
   bitrate: number;
   compactBitrate: number;
 }
@@ -210,6 +232,7 @@ export interface MushafSettings {
   borderId: BorderStyleId;
   fontId: FontId;
   scriptType: ScriptType;
+  riwayah: RiwayahId;
   viewMode: ViewMode;
   layoutStyle: LayoutStyle;
   fontSize: number;
@@ -219,7 +242,11 @@ export interface MushafSettings {
   playbackRate: number;
   pageFlipSound: boolean;
   showWordMeaningsOnHover: boolean;
+  wordSyncEnabled: boolean;
+  showMutashabihat: boolean;
+  autoScrollSpeed: number; // 0 = off, 1 = slow, 2 = medium, 3 = fast
   pureFocusMode: boolean;
   reciterId: string;
   hifzMode: HifzMaskMode;
+  customTheme: CustomThemeConfig;
 }

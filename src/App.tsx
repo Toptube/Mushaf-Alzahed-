@@ -4,14 +4,22 @@ import { HifzKhatmahModal } from './components/HifzKhatmahModal';
 import { IndexSearchModal } from './components/IndexSearchModal';
 import { MushafFlipBook3D } from './components/MushafFlipBook3D';
 import { MushafPage2D } from './components/MushafPage2D';
+import { MutashabihatModal } from './components/MutashabihatModal';
 import { MiniAudioBar, TafsirBottomSheet } from './components/TafsirAudioBar';
 import { ThemeLabDrawer } from './components/ThemeLabDrawer';
+import { VerseStudioModal } from './components/VerseStudioModal';
+import { WordInspectorModal } from './components/WordInspectorModal';
 import {
   FALLBACK_PAGES,
   SURAHS,
   toArabicIndicDigits,
 } from './data/quranFallback';
-import { BORDER_OPTIONS, DEFAULT_MUSHAF_SETTINGS, MUSHAF_THEMES } from './data/themes';
+import {
+  BORDER_OPTIONS,
+  DEFAULT_MUSHAF_SETTINGS,
+  MUSHAF_THEMES,
+  resolveActiveTheme,
+} from './data/themes';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import {
   cacheAudioUrlIfAllowed,
@@ -20,12 +28,15 @@ import {
   saveOfflineConfig,
 } from './services/offlineStorage';
 import {
+  fetchChapterWordSegments,
   fetchMushafPage,
+  fetchSurahRiwayah,
   getAyahAudioUrl,
   getNextAyahCoordinates,
   getPreviousAyahCoordinates,
   prefetchAdjacentPages,
   resolveVersePage,
+  VerseWordTimingData,
 } from './services/quranApi';
 import {
   AudioLoopRange,
@@ -37,6 +48,8 @@ import {
   MushafSettings,
   OfflineConfig,
   QuranVerse,
+  QuranWord,
+  RiwayahId,
   ThemeId,
   ViewMode,
 } from './types/mushaf';
@@ -112,6 +125,10 @@ function loadStoredSettings(): MushafSettings {
       const hifzMode: HifzMaskMode = validHifz.includes(parsed.hifzMode)
         ? parsed.hifzMode
         : DEFAULT_MUSHAF_SETTINGS.hifzMode;
+      const validRiwayat: RiwayahId[] = ['hafs', 'warsh', 'qaloon', 'shubah', 'doori'];
+      const riwayah: RiwayahId = validRiwayat.includes(parsed.riwayah)
+        ? parsed.riwayah
+        : DEFAULT_MUSHAF_SETTINGS.riwayah;
       return {
         ...DEFAULT_MUSHAF_SETTINGS,
         ...parsed,
@@ -120,6 +137,10 @@ function loadStoredSettings(): MushafSettings {
         borderId,
         fontWeight,
         hifzMode,
+        riwayah,
+        customTheme: parsed.customTheme
+          ? { ...DEFAULT_MUSHAF_SETTINGS.customTheme, ...parsed.customTheme }
+          : DEFAULT_MUSHAF_SETTINGS.customTheme,
       };
     }
   } catch {
@@ -172,12 +193,32 @@ function buildFallbackVerse(
   };
 }
 
-export default function App() {
+export interface ZahidMushafExperienceProps {
+  initialPage?: number;
+  initialThemeId?: ThemeId;
+  className?: string;
+}
+
+export default function App({
+  initialPage,
+  initialThemeId,
+  className = '',
+}: ZahidMushafExperienceProps = {}) {
   const isOnline = useOnlineStatus();
-  const [settings, setSettings] = useState<MushafSettings>(loadStoredSettings);
+  const [settings, setSettings] = useState<MushafSettings>(() => {
+    const base = loadStoredSettings();
+    if (initialThemeId && MUSHAF_THEMES[initialThemeId]) {
+      return { ...base, themeId: initialThemeId };
+    }
+    return base;
+  });
   const [offlineConfig, setOfflineConfig] = useState<OfflineConfig>(loadOfflineConfig);
   const [khatmah, setKhatmah] = useState<KhatmahState>(loadStoredKhatmah);
-  const [currentPage, setCurrentPage] = useState<number>(loadStoredPage);
+  const [currentPage, setCurrentPage] = useState<number>(() =>
+    initialPage && initialPage >= 1 && initialPage <= 604
+      ? initialPage
+      : loadStoredPage(),
+  );
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(loadStoredBookmarks);
 
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
@@ -191,11 +232,12 @@ export default function App() {
   }, []);
 
   const [primaryPageData, setPrimaryPageData] = useState<MushafPageData | null>(
-    () => FALLBACK_PAGES[loadStoredPage()] || null,
+    () => FALLBACK_PAGES[currentPage] || FALLBACK_PAGES[1] || null,
   );
   const [partnerPageData, setPartnerPageData] = useState<MushafPageData | null>(
     null,
   );
+  const [riwayahTexts, setRiwayahTexts] = useState<Record<string, string>>({});
   const [loadingPage, setLoadingPage] = useState<boolean>(false);
   const [pageError, setPageError] = useState<string | null>(null);
 
@@ -205,6 +247,7 @@ export default function App() {
 
   const [playingVerse, setPlayingVerse] = useState<QuranVerse | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [activeWordPosition, setActiveWordPosition] = useState<number | null>(null);
   const [audioBarOpen, setAudioBarOpen] = useState<boolean>(false);
   const [repeatVerse, setRepeatVerse] = useState<boolean>(false);
   const [audioLoop, setAudioLoop] = useState<AudioLoopRange | null>(null);
@@ -220,6 +263,15 @@ export default function App() {
   const [hifzModalOpen, setHifzModalOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
 
+  const [mutashabihatVerse, setMutashabihatVerse] = useState<QuranVerse | null>(null);
+  const [mutashabihatOpen, setMutashabihatOpen] = useState(false);
+  const [inspectedTarget, setInspectedTarget] = useState<{
+    word: QuranWord;
+    verse: QuranVerse;
+  } | null>(null);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioVerse, setStudioVerse] = useState<QuranVerse | null>(null);
+
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const preloadAudioRef = useRef<HTMLAudioElement | null>(null);
   const triedBackupCdnRef = useRef<boolean>(false);
@@ -227,9 +279,9 @@ export default function App() {
   const activeObjectUrlRef = useRef<string | null>(null);
   const playSeqRef = useRef<number>(0);
   const loopIterationRef = useRef<number>(1);
+  const wordTimingsMapRef = useRef<Record<string, VerseWordTimingData>>({});
 
-  const theme =
-    MUSHAF_THEMES[settings.themeId] || MUSHAF_THEMES['royal-zahid-olive'];
+  const theme = useMemo(() => resolveActiveTheme(settings), [settings]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme.isDark);
@@ -239,6 +291,32 @@ export default function App() {
       // ignore
     }
   }, [settings, theme]);
+
+  // URL Deep Linking for Encyclopedia Embedding (?page=&surah=&ayah=&theme=)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const tParam = params.get('theme') as ThemeId | null;
+    if (tParam && MUSHAF_THEMES[tParam]) {
+      setSettings((prev) => ({
+        ...prev,
+        themeId: tParam,
+        borderId: MUSHAF_THEMES[tParam].defaultBorderId,
+      }));
+    }
+    const pParam = Number(params.get('page'));
+    if (!Number.isNaN(pParam) && pParam >= 1 && pParam <= 604) {
+      setCurrentPage(pParam);
+      return;
+    }
+    const sParam = Number(params.get('surah'));
+    const aParam = Number(params.get('ayah') || 1);
+    if (!Number.isNaN(sParam) && sParam >= 1 && sParam <= 114) {
+      resolveVersePage(`${sParam}:${aParam}`).then((p) => {
+        setCurrentPage(p);
+      });
+    }
+  }, []);
 
   const handleUpdateOfflineConfig = useCallback((next: OfflineConfig) => {
     setOfflineConfig(next);
@@ -478,6 +556,92 @@ export default function App() {
       setSelectedVerse(matched);
     }
   }, [allVisibleVerses, playingVerse]);
+
+  // Load authentic Riwayat text per Surah whenever non-Hafs riwayah is selected
+  useEffect(() => {
+    if (settings.riwayah === 'hafs') {
+      setRiwayahTexts({});
+      return;
+    }
+    const surahIds = Array.from(new Set(allVisibleVerses.map((v) => v.surahId)));
+    if (surahIds.length === 0) return;
+
+    let cancelled = false;
+    Promise.all(
+      surahIds.map((sId) => fetchSurahRiwayah(sId, settings.riwayah)),
+    ).then((maps) => {
+      if (cancelled) return;
+      const merged: Record<string, string> = {};
+      for (const m of maps) Object.assign(merged, m);
+      setRiwayahTexts(merged);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.riwayah, allVisibleVerses]);
+
+  // Fetch & sync active word position during live recitation
+  useEffect(() => {
+    if (!playingVerse || !isPlaying || !settings.wordSyncEnabled) {
+      setActiveWordPosition(null);
+      return;
+    }
+    let cancelled = false;
+    let rafId = 0;
+
+    fetchChapterWordSegments(settings.reciterId, playingVerse.surahId).then(
+      (map) => {
+        if (!cancelled) {
+          wordTimingsMapRef.current = { ...wordTimingsMapRef.current, ...map };
+        }
+      },
+    );
+
+    const tick = () => {
+      if (cancelled) return;
+      const audio = audioRef.current;
+      if (audio && audio.duration > 0 && !audio.paused) {
+        const audioCurrentMs = audio.currentTime * 1000;
+        const audioDurationMs = audio.duration * 1000;
+        const timing = wordTimingsMapRef.current[playingVerse.verseKey];
+
+        if (timing && timing.segments.length > 0) {
+          const scale = timing.totalMs / audioDurationMs;
+          const mappedMs = audioCurrentMs * scale;
+          const seg = timing.segments.find(
+            (s) => mappedMs >= s.fromMs && mappedMs <= s.toMs,
+          );
+          if (seg) {
+            setActiveWordPosition(seg.pos);
+          }
+        } else {
+          const words = playingVerse.words.filter((w) => w.charTypeName !== 'end');
+          if (words.length > 0) {
+            const totalChars = words.reduce(
+              (sum, w) => sum + Math.max(1, w.textImlaei.length),
+              0,
+            );
+            const targetChar = (audio.currentTime / audio.duration) * totalChars;
+            let acc = 0;
+            for (const w of words) {
+              acc += Math.max(1, w.textImlaei.length);
+              if (targetChar <= acc) {
+                setActiveWordPosition(w.position);
+                break;
+              }
+            }
+          }
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [playingVerse, isPlaying, settings.wordSyncEnabled, settings.reciterId]);
 
   const preloadNextAyahAudio = useCallback(
     (surahId: number, verseNumber: number, reciterId: string) => {
@@ -857,12 +1021,19 @@ export default function App() {
     setDrawerOpen(true);
   }, []);
 
+  const handleCycleAutoScroll = useCallback(() => {
+    setSettings((prev) => ({
+      ...prev,
+      autoScrollSpeed: ((prev.autoScrollSpeed || 0) + 1) % 4,
+    }));
+  }, []);
+
   const currentSurahId = primaryPageData?.verses[0]?.surahId || 1;
   const singlePageMaxWidth = Math.round(760 * Math.max(0.85, settings.pageZoom));
 
   return (
     <div
-      className="h-[100dvh] w-full max-w-full overflow-hidden flex flex-col transition-colors duration-300"
+      className={`h-[100dvh] w-full max-w-full overflow-hidden flex flex-col transition-colors duration-300 ${className}`}
       style={{
         backgroundColor: theme.canvasBg,
         color: theme.uiText,
@@ -942,14 +1113,27 @@ export default function App() {
             settings={settings}
             activeVerseKey={selectedVerse?.verseKey || null}
             playingVerseKey={playingVerse?.verseKey || null}
+            activeWordPosition={activeWordPosition}
             popoverVerseKey={popoverVerseKey}
             bookmarkedKeys={bookmarkedKeys}
+            riwayahTexts={riwayahTexts}
             hideFooterControls={audioBarOpen}
             onSelectVerse={handleSelectVerse}
             onDismissPopover={() => setPopoverVerseKey(null)}
             onOpenTafsir={handleOpenTafsir}
             onPlayVerse={(v) => startPlayingVerse(v)}
             onToggleBookmark={toggleBookmark}
+            onInspectWord={(w, v) => setInspectedTarget({ word: w, verse: v })}
+            onOpenMutashabihat={(v) => {
+              setMutashabihatVerse(v);
+              setMutashabihatOpen(true);
+            }}
+            onOpenStudio={(v) => {
+              setStudioVerse(v);
+              setStudioOpen(true);
+            }}
+            onCycleAutoScroll={handleCycleAutoScroll}
+            onResetRiwayah={() => updateSettings({ riwayah: 'hafs' })}
             onNextSpread={handleNextPage}
             onPrevSpread={handlePrevPage}
             onOpenSearch={handleOpenSearch}
@@ -975,14 +1159,27 @@ export default function App() {
                 settings={settings}
                 activeVerseKey={selectedVerse?.verseKey || null}
                 playingVerseKey={playingVerse?.verseKey || null}
+                activeWordPosition={activeWordPosition}
                 popoverVerseKey={popoverVerseKey}
                 bookmarkedKeys={bookmarkedKeys}
+                riwayahTexts={riwayahTexts}
                 hideFooterControls={audioBarOpen}
                 onSelectVerse={handleSelectVerse}
                 onDismissPopover={() => setPopoverVerseKey(null)}
                 onOpenTafsir={handleOpenTafsir}
                 onPlayVerse={(v) => startPlayingVerse(v)}
                 onToggleBookmark={toggleBookmark}
+                onInspectWord={(w, v) => setInspectedTarget({ word: w, verse: v })}
+                onOpenMutashabihat={(v) => {
+                  setMutashabihatVerse(v);
+                  setMutashabihatOpen(true);
+                }}
+                onOpenStudio={(v) => {
+                  setStudioVerse(v);
+                  setStudioOpen(true);
+                }}
+                onCycleAutoScroll={handleCycleAutoScroll}
+                onResetRiwayah={() => updateSettings({ riwayah: 'hafs' })}
                 onOpenSearch={handleOpenSearch}
                 onOpenJuz={handleOpenJuz}
                 onOpenMenu={handleOpenMenu}
@@ -1051,6 +1248,14 @@ export default function App() {
         onUpdate={updateSettings}
         onUpdateOfflineConfig={handleUpdateOfflineConfig}
         onOpenHifzKhatmah={() => setHifzModalOpen(true)}
+        onOpenStudio={() => {
+          setStudioVerse(selectedVerse || allVisibleVerses[0] || null);
+          setStudioOpen(true);
+        }}
+        onOpenMutashabihat={() => {
+          setMutashabihatVerse(selectedVerse || null);
+          setMutashabihatOpen(true);
+        }}
         onOpenAbout={() => setAboutOpen(true)}
       />
 
@@ -1077,6 +1282,36 @@ export default function App() {
           })
         }
         onResumePage={(p) => goToPage(p)}
+      />
+
+      {/* Mutashabihat Assistant Modal */}
+      <MutashabihatModal
+        open={mutashabihatOpen}
+        verse={mutashabihatVerse}
+        theme={theme}
+        onClose={() => setMutashabihatOpen(false)}
+        onNavigatePage={goToPage}
+      />
+
+      {/* Word Gharib & Occurrences Inspector Modal */}
+      <WordInspectorModal
+        open={Boolean(inspectedTarget)}
+        word={inspectedTarget?.word || null}
+        verse={inspectedTarget?.verse || null}
+        theme={theme}
+        onClose={() => setInspectedTarget(null)}
+        onNavigatePage={goToPage}
+      />
+
+      {/* Verse Card Image & Recitation Video Studio */}
+      <VerseStudioModal
+        open={studioOpen}
+        initialVerse={studioVerse}
+        currentSurahId={currentSurahId}
+        theme={theme}
+        fontId={settings.fontId}
+        reciterId={settings.reciterId}
+        onClose={() => setStudioOpen(false)}
       />
 
       {/* Surah, Juz, Search & Bookmarks Modal */}
@@ -1144,9 +1379,13 @@ export default function App() {
                   <Layers className="w-3.5 h-3.5" />
                   <span>المزايا المتوفرة مجاناً للجميع:</span>
                 </div>
-                <p>• ضغطة مطوّلة على أي آية للتفسير والرسم الإملائي والحفظ.</p>
-                <p>• نقرتان على أي آية لبدء التلاوة المباشرة منها وتتبعها تلقائياً.</p>
-                <p>• ١٢ سمة تغيّر هيكل الصحيفة، ٦ زخارف، ١٠ خطوط بتحكم السُمك، و٨ قراء.</p>
+                <p>• ضغطة مطوّلة على أي آية للتفسير والرسم الإملائي والغريب والمتشابهات.</p>
+                <p>• نقرتان على أي آية لبدء التلاوة مع تظليل الكلمات لحظياً وتقليب الصفحات.</p>
+                <p>
+                  • {toArabicIndicDigits(Object.keys(MUSHAF_THEMES).length)} سمة معمارية وحرة،{' '}
+                  {toArabicIndicDigits(BORDER_OPTIONS.length)} زخارف، ١٠ خطوط، ٥ روايات، واستوديو
+                  فيديو.
+                </p>
               </div>
 
               <div

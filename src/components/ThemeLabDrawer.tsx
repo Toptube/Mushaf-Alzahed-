@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import {
+  ArrowDown,
   Award,
   BookOpen,
   Check,
   Eye,
+  Film,
+  GitCompare,
   HardDrive,
   Heart,
   Info,
@@ -11,25 +14,31 @@ import {
   Moon,
   Palette,
   RotateCcw,
+  Sparkles,
   Sun,
   Type,
   Volume2,
   X,
 } from 'lucide-react';
+import { toArabicIndicDigits } from '../data/quranFallback';
 import {
   BORDER_OPTIONS,
+  DEFAULT_CUSTOM_THEME,
   DEFAULT_MUSHAF_SETTINGS,
   MUSHAF_THEMES,
   QURAN_FONTS,
   RECITERS,
+  RIWAYAT_OPTIONS,
 } from '../data/themes';
 import {
   BorderStyleId,
+  CustomThemeConfig,
   FontId,
   LayoutStyle,
   MushafSettings,
   MushafTheme,
   OfflineConfig,
+  RiwayahId,
   ScriptType,
   ThemeId,
   ViewMode,
@@ -47,6 +56,8 @@ interface ThemeLabDrawerProps {
   onUpdate: (partial: Partial<MushafSettings>) => void;
   onUpdateOfflineConfig: (next: OfflineConfig) => void;
   onOpenHifzKhatmah: () => void;
+  onOpenStudio: () => void;
+  onOpenMutashabihat: () => void;
   onOpenAbout: () => void;
 }
 
@@ -61,6 +72,8 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
   onUpdate,
   onUpdateOfflineConfig,
   onOpenHifzKhatmah,
+  onOpenStudio,
+  onOpenMutashabihat,
   onOpenAbout,
 }) => {
   const [tab, setTab] = useState<'appearance' | 'fonts' | 'audio' | 'offline'>(
@@ -276,26 +289,63 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
                 </div>
               </section>
 
-              {/* Hifz & Khatmah Quick Access Card */}
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenHifzKhatmah();
-                }}
-                className="w-full p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs font-bold cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: theme.ayahHighlight,
-                  borderColor: theme.goldAccent,
-                  color: theme.accent,
-                }}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Award className="w-4 h-4 shrink-0" style={{ color: theme.goldAccent }} />
-                  <span>التحفيظ وتكرار المقطع والورد اليومي</span>
-                </span>
-                <span className="text-[10px] opacity-80">فتح</span>
-              </button>
+              {/* Quick Launch Cards: Hifz/Khatmah + Verse Video Studio + Mutashabihat */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenHifzKhatmah();
+                  }}
+                  className="w-full p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs font-bold cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: theme.ayahHighlight,
+                    borderColor: theme.goldAccent,
+                    color: theme.accent,
+                  }}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Award className="w-4 h-4 shrink-0" style={{ color: theme.goldAccent }} />
+                    <span>التحفيظ وتكرار المقطع والورد اليومي</span>
+                  </span>
+                  <span className="text-[10px] opacity-80">فتح</span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenStudio();
+                    }}
+                    className="p-2 rounded-xl border flex items-center justify-center gap-1.5 text-[11px] font-bold cursor-pointer"
+                    style={{
+                      backgroundColor: theme.pageBg,
+                      borderColor: theme.goldAccent,
+                      color: theme.accent,
+                    }}
+                  >
+                    <Film className="w-3.5 h-3.5 shrink-0" />
+                    <span>استوديو الفيديو</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenMutashabihat();
+                    }}
+                    className="p-2 rounded-xl border flex items-center justify-center gap-1.5 text-[11px] font-bold cursor-pointer"
+                    style={{
+                      backgroundColor: theme.pageBg,
+                      borderColor: theme.surfaceBorder,
+                      color: theme.uiText,
+                    }}
+                  >
+                    <GitCompare className="w-3.5 h-3.5 shrink-0" style={{ color: theme.accent }} />
+                    <span>المتشابهات</span>
+                  </button>
+                </div>
+              </div>
 
               {/* Architectural Themes (Filtered by Enabled Themes + Light/Dark) */}
               <section>
@@ -398,6 +448,98 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
                     );
                   })}
                 </div>
+
+                {/* Custom User Theme Live Designer */}
+                {settings.themeId === 'custom-user-theme' && (
+                  <div
+                    className="mt-3 p-3 rounded-xl border-2 space-y-2.5"
+                    style={{
+                      backgroundColor: theme.pageBg,
+                      borderColor: theme.goldAccent,
+                    }}
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold flex items-center gap-1.5" style={{ color: theme.accent }}>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>صمّم ألوان ثيمك الخاص</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onUpdate({ customTheme: DEFAULT_CUSTOM_THEME })}
+                        className="text-[10px] underline cursor-pointer"
+                        style={{ color: theme.mutedText }}
+                      >
+                        استعادة
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      {(
+                        [
+                          { key: 'canvasBg', label: 'الخلفية المحيطة' },
+                          { key: 'pageBg', label: 'لون الصحيفة' },
+                          { key: 'inkColor', label: 'لون الآيات' },
+                          { key: 'accent', label: 'اللون الرئيسي' },
+                          { key: 'goldAccent', label: 'لون التذهيب' },
+                        ] as { key: keyof CustomThemeConfig; label: string }[]
+                      ).map((field) => (
+                        <label
+                          key={field.key}
+                          className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border cursor-pointer"
+                          style={{
+                            backgroundColor: theme.surfaceBg,
+                            borderColor: theme.surfaceBorder,
+                          }}
+                        >
+                          <span className="truncate font-semibold">{field.label}</span>
+                          <input
+                            type="color"
+                            value={String(settings.customTheme[field.key])}
+                            onChange={(e) =>
+                              onUpdate({
+                                customTheme: {
+                                  ...settings.customTheme,
+                                  [field.key]: e.target.value,
+                                },
+                              })
+                            }
+                            className="w-6 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </label>
+                      ))}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdate({
+                            customTheme: {
+                              ...settings.customTheme,
+                              isDark: !settings.customTheme.isDark,
+                              canvasBg: !settings.customTheme.isDark ? '#0B0E0C' : '#ECE5D5',
+                              pageBg: !settings.customTheme.isDark ? '#121814' : '#FFFDF6',
+                              inkColor: !settings.customTheme.isDark ? '#F6F2E7' : '#13160E',
+                            },
+                          })
+                        }
+                        className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border font-bold cursor-pointer"
+                        style={{
+                          backgroundColor: settings.customTheme.isDark
+                            ? theme.accent
+                            : theme.surfaceBg,
+                          color: settings.customTheme.isDark ? theme.pageBg : theme.uiText,
+                          borderColor: theme.surfaceBorder,
+                        }}
+                      >
+                        {settings.customTheme.isDark ? (
+                          <Moon className="w-3.5 h-3.5" />
+                        ) : (
+                          <Sun className="w-3.5 h-3.5" />
+                        )}
+                        <span>{settings.customTheme.isDark ? 'وضع ليلي' : 'وضع نهاري'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </section>
 
               {/* Ornamental Frame Selector */}
@@ -407,23 +549,29 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
                   style={{ color: theme.accent }}
                 >
                   <Layers className="w-3.5 h-3.5" />
-                  <span>زخرفة الإطار المحيط (٦ زخارف)</span>
+                  <span>
+                    زخرفة الإطار المحيط ({toArabicIndicDigits(BORDER_OPTIONS.length)} زخارف)
+                  </span>
                 </h3>
                 <div className="grid grid-cols-1 gap-2">
                   {BORDER_OPTIONS.map((b) => {
                     const selected = settings.borderId === b.id;
                     const swatchBg =
-                      b.id === 'ottoman-floral'
-                        ? 'linear-gradient(135deg, #103E52 0%, #8C2332 50%, #C59B38 100%)'
-                        : b.id === 'islamic-girih'
-                          ? 'linear-gradient(135deg, #142D4C 0%, #1E4E6E 50%, #C9A74E 100%)'
-                          : b.id === 'mamluk-geometric'
-                            ? 'linear-gradient(135deg, #3B2A15 0%, #6A4A23 50%, #E9C46A 100%)'
-                            : b.id === 'andalusian-vine'
-                              ? `linear-gradient(135deg, ${theme.accent} 0%, ${theme.secondaryAccent} 50%, ${theme.goldAccent} 100%)`
-                              : b.id === 'minimal-focus'
-                                ? theme.pageBg
-                                : `linear-gradient(135deg, ${theme.accent} 0%, ${theme.goldAccent} 55%, ${theme.secondaryAccent} 100%)`;
+                      b.id === 'mihrab-nabawi'
+                        ? 'linear-gradient(135deg, #0D452D 0%, #156241 55%, #DFBA58 100%)'
+                        : b.id === 'maghribi-knot'
+                          ? 'linear-gradient(135deg, #163E7A 0%, #1F529B 55%, #C57B1C 100%)'
+                          : b.id === 'ottoman-floral'
+                            ? 'linear-gradient(135deg, #103E52 0%, #8C2332 50%, #C59B38 100%)'
+                            : b.id === 'islamic-girih'
+                              ? 'linear-gradient(135deg, #142D4C 0%, #1E4E6E 50%, #C9A74E 100%)'
+                              : b.id === 'mamluk-geometric'
+                                ? 'linear-gradient(135deg, #3B2A15 0%, #6A4A23 50%, #E9C46A 100%)'
+                                : b.id === 'andalusian-vine'
+                                  ? `linear-gradient(135deg, ${theme.accent} 0%, ${theme.secondaryAccent} 50%, ${theme.goldAccent} 100%)`
+                                  : b.id === 'minimal-focus'
+                                    ? theme.pageBg
+                                    : `linear-gradient(135deg, ${theme.accent} 0%, ${theme.goldAccent} 55%, ${theme.secondaryAccent} 100%)`;
 
                     return (
                       <button
@@ -478,6 +626,42 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
 
           {tab === 'fonts' && (
             <>
+              {/* Riwayat Switcher */}
+              <section>
+                <h3
+                  className="text-xs font-bold mb-2"
+                  style={{ color: theme.accent }}
+                >
+                  الرواية والقراءة القرآنية
+                </h3>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {RIWAYAT_OPTIONS.map((r) => {
+                    const active = settings.riwayah === r.id;
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => onUpdate({ riwayah: r.id as RiwayahId })}
+                        className="text-right px-2.5 py-2 rounded-xl border transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active ? theme.accent : theme.pageBg,
+                          color: active ? theme.pageBg : theme.uiText,
+                          borderColor: active ? theme.accent : theme.surfaceBorder,
+                        }}
+                      >
+                        <div className="text-xs font-bold truncate">{r.nameAr}</div>
+                        <div
+                          className="text-[10px] opacity-80 truncate"
+                          style={{ color: active ? theme.pageBg : theme.mutedText }}
+                        >
+                          {r.descAr}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
               {/* Quran Script Type */}
               <section>
                 <h3
@@ -511,6 +695,42 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
                         }}
                       >
                         {s.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Auto-Scroll Speed Selector */}
+              <section>
+                <h3
+                  className="text-xs font-bold mb-2 flex items-center gap-1.5"
+                  style={{ color: theme.accent }}
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                  <span>التمرير التلقائي السلس أثناء القراءة</span>
+                </h3>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    { speed: 0, label: 'إيقاف' },
+                    { speed: 1, label: 'بطيء ١×' },
+                    { speed: 2, label: 'متوسط ٢×' },
+                    { speed: 3, label: 'سريع ٣×' },
+                  ].map((opt) => {
+                    const active = (settings.autoScrollSpeed || 0) === opt.speed;
+                    return (
+                      <button
+                        key={opt.speed}
+                        type="button"
+                        onClick={() => onUpdate({ autoScrollSpeed: opt.speed })}
+                        className="py-1.5 px-1 rounded-xl border text-[11px] font-bold cursor-pointer"
+                        style={{
+                          backgroundColor: active ? theme.accent : theme.pageBg,
+                          color: active ? theme.pageBg : theme.uiText,
+                          borderColor: active ? theme.accent : theme.surfaceBorder,
+                        }}
+                      >
+                        {opt.label}
                       </button>
                     );
                   })}
@@ -860,6 +1080,36 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
                     checked={settings.showWordMeaningsOnHover}
                     onChange={(e) =>
                       onUpdate({ showWordMeaningsOnHover: e.target.checked })
+                    }
+                    className="w-4 h-4 accent-[#3B5226]"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <span className="inline-flex items-center gap-2">
+                    <Sparkles className="w-3.5 h-3.5" style={{ color: theme.goldAccent }} />
+                    <span>تظليل الكلمة لحظياً مع التلاوة</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={settings.wordSyncEnabled}
+                    onChange={(e) =>
+                      onUpdate({ wordSyncEnabled: e.target.checked })
+                    }
+                    className="w-4 h-4 accent-[#3B5226]"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <span className="inline-flex items-center gap-2">
+                    <GitCompare className="w-3.5 h-3.5" style={{ color: theme.accent }} />
+                    <span>عرض شارة متشابهات الحفاظ</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={settings.showMutashabihat}
+                    onChange={(e) =>
+                      onUpdate({ showMutashabihat: e.target.checked })
                     }
                     className="w-4 h-4 accent-[#3B5226]"
                   />

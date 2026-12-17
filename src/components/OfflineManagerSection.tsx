@@ -533,7 +533,10 @@ export const OfflineManagerSection: React.FC<OfflineManagerSectionProps> = ({
         <div className="flex items-center justify-between text-xs">
           <span className="font-bold flex items-center gap-1.5" style={{ color: theme.accent }}>
             <Palette className="w-3.5 h-3.5" />
-            <span>السمات المختارة ({toArabicIndicDigits(offlineConfig.enabledThemeIds.length)} / ١٢)</span>
+            <span>
+              السمات المختارة ({toArabicIndicDigits(offlineConfig.enabledThemeIds.length)} /{' '}
+              {toArabicIndicDigits(Object.keys(MUSHAF_THEMES).length)})
+            </span>
           </span>
           <button
             type="button"

@@ -1,11 +1,12 @@
 import { FALLBACK_PAGES, SURAHS } from '../data/quranFallback';
-import { RECITERS } from '../data/themes';
+import { RECITERS, RIWAYAT_OPTIONS } from '../data/themes';
 import {
   AudioQualityMode,
   DownloadScope,
   MushafPageData,
   QuranVerse,
   QuranWord,
+  RiwayahId,
   SearchResultItem,
 } from '../types/mushaf';
 import {
@@ -490,3 +491,183 @@ export async function downloadPagesBatch(
 
   return { ok: true, cancelled: false };
 }
+
+const riwayahCache = new Map<string, Record<string, string>>();
+
+export async function fetchSurahRiwayah(
+  surahId: number,
+  riwayah: RiwayahId,
+): Promise<Record<string, string>> {
+  if (riwayah === 'hafs') return {};
+  const option = RIWAYAT_OPTIONS.find((r) => r.id === riwayah);
+  if (!option?.editionSlug) return {};
+
+  const cacheKey = `riwayah:${riwayah}:${surahId}`;
+  if (riwayahCache.has(cacheKey)) {
+    return riwayahCache.get(cacheKey)!;
+  }
+
+  const offlineRaw = await getCachedTafsir(cacheKey);
+  if (offlineRaw) {
+    try {
+      const parsed = JSON.parse(offlineRaw) as Record<string, string>;
+      riwayahCache.set(cacheKey, parsed);
+      return parsed;
+    } catch {
+      // ignore corrupted entry
+    }
+  }
+
+  try {
+    const url = `https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/${option.editionSlug}/${surahId}.min.json`;
+    const res = await fetch(url);
+    if (!res.ok) return {};
+    const json = await res.json();
+    const rows: { chapter: number; verse: number; text: string }[] =
+      json?.chapter || [];
+    const map: Record<string, string> = {};
+    for (const row of rows) {
+      map[`${row.chapter}:${row.verse}`] = stripTrailingVerseNumber(
+        row.text || '',
+      );
+    }
+    riwayahCache.set(cacheKey, map);
+    saveCachedTafsir(cacheKey, JSON.stringify(map)).catch(() => {});
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+export interface WordTimingSegment {
+  pos: number;
+  fromMs: number;
+  toMs: number;
+}
+
+export interface VerseWordTimingData {
+  totalMs: number;
+  segments: WordTimingSegment[];
+}
+
+const wordSegmentsCache = new Map<string, Record<string, VerseWordTimingData>>();
+
+export async function fetchChapterWordSegments(
+  reciterId: string,
+  surahId: number,
+): Promise<Record<string, VerseWordTimingData>> {
+  const reciter = RECITERS.find((r) => r.id === reciterId) || RECITERS[0];
+  const recId = reciter.quranComRecitationId;
+  const cacheKey = `${recId}:${surahId}`;
+  if (wordSegmentsCache.has(cacheKey)) {
+    return wordSegmentsCache.get(cacheKey)!;
+  }
+
+  try {
+    const url = `${QURAN_COM_BASE}/chapter_recitations/${recId}/${surahId}?segments=true`;
+    const res = await fetch(url);
+    if (!res.ok) return {};
+    const json = await res.json();
+    const timestamps = json?.audio_file?.timestamps || [];
+    const map: Record<string, VerseWordTimingData> = {};
+
+    for (const item of timestamps) {
+      const key = String(item.verse_key || '');
+      if (!key) continue;
+      const base = Number(item.timestamp_from) || 0;
+      const end = Number(item.timestamp_to) || base;
+      const totalMs = Math.max(1, end - base);
+      const rawSegments: number[][] = Array.isArray(item.segments)
+        ? item.segments
+        : [];
+      const segments: WordTimingSegment[] = rawSegments
+        .filter((s) => Array.isArray(s) && s.length >= 3)
+        .map((s) => ({
+          pos: Number(s[0]),
+          fromMs: Math.max(0, Number(s[1]) - base),
+          toMs: Math.max(0, Number(s[2]) - base),
+        }));
+      if (segments.length > 0) {
+        map[key] = { totalMs, segments };
+      }
+    }
+    wordSegmentsCache.set(cacheKey, map);
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+export async function fetchVersesRange(
+  surahId: number,
+  fromVerse: number,
+  toVerse: number,
+): Promise<QuranVerse[]> {
+  const start = Math.max(1, Math.min(fromVerse, toVerse));
+  const end = Math.max(start, Math.max(fromVerse, toVerse));
+
+  try {
+    const res = await fetch(`${ALQURAN_CLOUD_BASE}/surah/${surahId}/quran-uthmani`);
+    if (res.ok) {
+      const json = await res.json();
+      const ayahs = json?.data?.ayahs || [];
+      const sliced = ayahs.filter(
+        (a: any) => a.numberInSurah >= start && a.numberInSurah <= end,
+      );
+      if (sliced.length > 0) {
+        return sliced.map((a: any, idx: number) => {
+          const verseNumber = Number(a.numberInSurah);
+          const verseKey = `${surahId}:${verseNumber}`;
+          const text = stripTrailingVerseNumber(a.text || '');
+          const parts = text ? text.split(/\s+/) : [];
+          return {
+            id: a.number || idx + 1,
+            verseKey,
+            surahId,
+            verseNumber,
+            pageNumber: a.page || 1,
+            juzNumber: a.juz || 1,
+            hizbNumber: Math.ceil((a.hizbQuarter || 1) / 4),
+            textUthmani: text,
+            textImlaei: text,
+            textIndopak: text,
+            words: parts.map((w: string, wIdx: number) => ({
+              id: wIdx + 1,
+              position: wIdx + 1,
+              charTypeName: 'word' as const,
+              lineNumber: 1,
+              textUthmani: w,
+              textImlaei: w,
+              textIndopak: w,
+              verseKey,
+            })),
+          };
+        });
+      }
+    }
+  } catch {
+    // fallback to page-by-page fetch
+  }
+
+  const surah = SURAHS.find((s) => s.id === surahId);
+  if (!surah) return [];
+  const results: QuranVerse[] = [];
+  for (let p = surah.startPage; p <= surah.endPage; p++) {
+    try {
+      const page = await fetchMushafPage(p);
+      for (const v of page.verses) {
+        if (
+          v.surahId === surahId &&
+          v.verseNumber >= start &&
+          v.verseNumber <= end
+        ) {
+          results.push(v);
+        }
+      }
+    } catch {
+      // continue
+    }
+  }
+  return results;
+}
+
