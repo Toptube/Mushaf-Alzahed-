@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Heart, Layers, Sparkles, WifiOff, X } from 'lucide-react';
+import { BookOpen, Heart, Layers, WifiOff, X } from 'lucide-react';
 import { HifzKhatmahModal } from './components/HifzKhatmahModal';
 import { IndexSearchModal } from './components/IndexSearchModal';
 import { MushafFlipBook3D } from './components/MushafFlipBook3D';
 import { MushafPage2D } from './components/MushafPage2D';
 import { MutashabihatModal } from './components/MutashabihatModal';
 import { MiniAudioBar, TafsirBottomSheet } from './components/TafsirAudioBar';
+import { TajweedRulesModal } from './components/TajweedRulesModal';
 import { ThemeLabDrawer } from './components/ThemeLabDrawer';
 import { VerseStudioModal } from './components/VerseStudioModal';
 import { WordInspectorModal } from './components/WordInspectorModal';
@@ -271,6 +272,9 @@ export default function App({
   } | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioVerse, setStudioVerse] = useState<QuranVerse | null>(null);
+  const [tajweedModalTab, setTajweedModalTab] = useState<
+    'tajweed' | 'waqf' | 'sajdah' | null
+  >(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const preloadAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -1097,7 +1101,7 @@ export default function App({
               color: theme.mutedText,
             }}
           >
-            <Sparkles className="w-6 h-6" style={{ color: theme.goldAccent }} />
+            <BookOpen className="w-6 h-6" style={{ color: theme.goldAccent }} />
             <p className="text-sm font-medium">
               جاري تحميل صفحة {toArabicIndicDigits(currentPage)}...
             </p>
@@ -1132,6 +1136,7 @@ export default function App({
               setStudioVerse(v);
               setStudioOpen(true);
             }}
+            onOpenTajweedRules={(tab = 'tajweed') => setTajweedModalTab(tab)}
             onCycleAutoScroll={handleCycleAutoScroll}
             onResetRiwayah={() => updateSettings({ riwayah: 'hafs' })}
             onNextSpread={handleNextPage}
@@ -1178,6 +1183,7 @@ export default function App({
                   setStudioVerse(v);
                   setStudioOpen(true);
                 }}
+                onOpenTajweedRules={(tab = 'tajweed') => setTajweedModalTab(tab)}
                 onCycleAutoScroll={handleCycleAutoScroll}
                 onResetRiwayah={() => updateSettings({ riwayah: 'hafs' })}
                 onOpenSearch={handleOpenSearch}
@@ -1209,6 +1215,10 @@ export default function App({
         audioLoop={audioLoop}
         onClearLoop={() => setAudioLoop(null)}
         onOpenHifzKhatmah={() => setHifzModalOpen(true)}
+        onOpenStudio={() => {
+          setStudioVerse(selectedVerse || allVisibleVerses[0] || null);
+          setStudioOpen(true);
+        }}
         onChangeReciter={handleChangeReciter}
         onCycleSpeed={handleCycleSpeed}
         onToggleRepeat={() => setRepeatVerse((r) => !r)}
@@ -1256,6 +1266,7 @@ export default function App({
           setMutashabihatVerse(selectedVerse || null);
           setMutashabihatOpen(true);
         }}
+        onOpenTajweedRules={() => setTajweedModalTab('tajweed')}
         onOpenAbout={() => setAboutOpen(true)}
       />
 
@@ -1312,6 +1323,15 @@ export default function App({
         fontId={settings.fontId}
         reciterId={settings.reciterId}
         onClose={() => setStudioOpen(false)}
+      />
+
+      {/* Tajweed, Waqf & Sajdah Rules Guide Modal */}
+      <TajweedRulesModal
+        open={Boolean(tajweedModalTab)}
+        initialTab={tajweedModalTab || 'tajweed'}
+        theme={theme}
+        onClose={() => setTajweedModalTab(null)}
+        onNavigatePage={goToPage}
       />
 
       {/* Surah, Juz, Search & Bookmarks Modal */}

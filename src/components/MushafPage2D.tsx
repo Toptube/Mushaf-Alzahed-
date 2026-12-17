@@ -4,6 +4,7 @@ import {
   Bookmark,
   BookOpen,
   Check,
+  Compass,
   Copy,
   EyeOff,
   FileText,
@@ -12,7 +13,6 @@ import {
   Play,
   Settings,
   Share2,
-  Sparkles,
   Volume2,
   X,
 } from 'lucide-react';
@@ -23,6 +23,7 @@ import {
   toArabicIndicDigits,
 } from '../data/quranFallback';
 import { getMutashabihatForVerse } from '../data/mutashabihat';
+import { getSajdahForVerse } from '../data/tajweedAndSajdah';
 import { QURAN_FONTS, RIWAYAT_OPTIONS } from '../data/themes';
 import {
   MushafPageData,
@@ -34,6 +35,8 @@ import {
 import {
   AyahRosette,
   MushafPageFrame,
+  MutashabihMarkGlyph,
+  SajdahMarkGlyph,
   SurahBanner,
   TajweedLegendBar,
 } from './MushafOrnament';
@@ -60,6 +63,7 @@ interface MushafPage2DProps {
   onInspectWord?: (word: QuranWord, verse: QuranVerse) => void;
   onOpenMutashabihat?: (verse: QuranVerse) => void;
   onOpenStudio?: (verse: QuranVerse) => void;
+  onOpenTajweedRules?: (tab?: 'tajweed' | 'waqf' | 'sajdah') => void;
   onCycleAutoScroll?: () => void;
   onResetRiwayah?: () => void;
   onOpenSearch?: () => void;
@@ -174,6 +178,7 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
   onInspectWord,
   onOpenMutashabihat,
   onOpenStudio,
+  onOpenTajweedRules,
   onCycleAutoScroll,
   onResetRiwayah,
   onOpenSearch,
@@ -690,25 +695,48 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
                       : undefined;
 
                   if (word.charTypeName === 'end') {
+                    const hasMutashabih =
+                      settings.showMutashabihat &&
+                      getMutashabihatForVerse(verse.verseKey).length > 0;
+                    const isSajdah = Boolean(getSajdahForVerse(verse.verseKey));
                     return (
-                      <button
-                        key={`end-${verse.verseKey}-${idx}`}
-                        type="button"
-                        data-verse-key={attachKey}
-                        onPointerDown={(e) => handleVersePointerDown(e, verse)}
-                        onPointerMove={handleVersePointerMove}
-                        onPointerUp={(e) => handleVersePointerUp(e, verse)}
-                        onPointerCancel={clearHoldTimer}
-                        onDoubleClick={(e) => handleVerseDoubleClick(e, verse)}
-                        onContextMenu={(e) => handleVerseContextMenu(e, verse)}
-                        className="inline-flex items-center align-middle focus-visible:outline-2 rounded cursor-pointer"
-                      >
-                        <AyahRosette
-                          verseNumber={verse.verseNumber}
-                          theme={theme}
-                          isActive={isActive}
-                        />
-                      </button>
+                      <React.Fragment key={`end-${verse.verseKey}-${idx}`}>
+                        <button
+                          type="button"
+                          data-verse-key={attachKey}
+                          onPointerDown={(e) => handleVersePointerDown(e, verse)}
+                          onPointerMove={handleVersePointerMove}
+                          onPointerUp={(e) => handleVersePointerUp(e, verse)}
+                          onPointerCancel={clearHoldTimer}
+                          onDoubleClick={(e) => handleVerseDoubleClick(e, verse)}
+                          onContextMenu={(e) => handleVerseContextMenu(e, verse)}
+                          className="inline-flex items-center align-middle focus-visible:outline-2 rounded cursor-pointer"
+                        >
+                          <AyahRosette
+                            verseNumber={verse.verseNumber}
+                            theme={theme}
+                            isActive={isActive}
+                          />
+                        </button>
+                        {isSajdah && (
+                          <SajdahMarkGlyph
+                            theme={theme}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenTajweedRules?.('sajdah');
+                            }}
+                          />
+                        )}
+                        {hasMutashabih && onOpenMutashabihat && (
+                          <MutashabihMarkGlyph
+                            theme={theme}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenMutashabihat(verse);
+                            }}
+                          />
+                        )}
+                      </React.Fragment>
                     );
                   }
 
@@ -770,22 +798,44 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
                         {renderWordText(word)}
                       </span>{' '}
                       {isLastWordOfVerse && (
-                        <button
-                          type="button"
-                          onPointerDown={(e) => handleVersePointerDown(e, verse)}
-                          onPointerMove={handleVersePointerMove}
-                          onPointerUp={(e) => handleVersePointerUp(e, verse)}
-                          onPointerCancel={clearHoldTimer}
-                          onDoubleClick={(e) => handleVerseDoubleClick(e, verse)}
-                          onContextMenu={(e) => handleVerseContextMenu(e, verse)}
-                          className="inline-flex items-center align-middle cursor-pointer"
-                        >
-                          <AyahRosette
-                            verseNumber={verse.verseNumber}
-                            theme={theme}
-                            isActive={isActive}
-                          />
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onPointerDown={(e) => handleVersePointerDown(e, verse)}
+                            onPointerMove={handleVersePointerMove}
+                            onPointerUp={(e) => handleVersePointerUp(e, verse)}
+                            onPointerCancel={clearHoldTimer}
+                            onDoubleClick={(e) => handleVerseDoubleClick(e, verse)}
+                            onContextMenu={(e) => handleVerseContextMenu(e, verse)}
+                            className="inline-flex items-center align-middle cursor-pointer"
+                          >
+                            <AyahRosette
+                              verseNumber={verse.verseNumber}
+                              theme={theme}
+                              isActive={isActive}
+                            />
+                          </button>
+                          {Boolean(getSajdahForVerse(verse.verseKey)) && (
+                            <SajdahMarkGlyph
+                              theme={theme}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenTajweedRules?.('sajdah');
+                              }}
+                            />
+                          )}
+                          {settings.showMutashabihat &&
+                            getMutashabihatForVerse(verse.verseKey).length > 0 &&
+                            onOpenMutashabihat && (
+                              <MutashabihMarkGlyph
+                                theme={theme}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenMutashabihat(verse);
+                                }}
+                              />
+                            )}
+                        </>
                       )}
                     </React.Fragment>
                   );
@@ -833,6 +883,7 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
                   const hasMutashabih =
                     settings.showMutashabihat &&
                     getMutashabihatForVerse(verse.verseKey).length > 0;
+                  const isSajdah = Boolean(getSajdahForVerse(verse.verseKey));
                   return (
                     <React.Fragment key={verse.verseKey}>
                       <span
@@ -874,25 +925,23 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
                           isActive={isActive}
                         />
                       </button>
+                      {isSajdah && (
+                        <SajdahMarkGlyph
+                          theme={theme}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenTajweedRules?.('sajdah');
+                          }}
+                        />
+                      )}
                       {hasMutashabih && onOpenMutashabihat && (
-                        <button
-                          type="button"
+                        <MutashabihMarkGlyph
+                          theme={theme}
                           onClick={(e) => {
                             e.stopPropagation();
                             onOpenMutashabihat(verse);
                           }}
-                          title="عرض متشابهات هذه الآية للحفاظ"
-                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 mx-0.5 rounded border text-[10px] font-bold align-middle cursor-pointer"
-                          style={{
-                            backgroundColor: theme.surfaceBg,
-                            borderColor: theme.goldAccent,
-                            color: theme.accent,
-                            fontFamily: 'system-ui, sans-serif',
-                          }}
-                        >
-                          <GitCompare className="w-2.5 h-2.5" />
-                          <span>متشابه</span>
-                        </button>
+                        />
                       )}{' '}
                     </React.Fragment>
                   );
@@ -966,6 +1015,15 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
                           theme={theme}
                           isActive={isActive}
                         />
+                        {Boolean(getSajdahForVerse(verse.verseKey)) && (
+                          <SajdahMarkGlyph
+                            theme={theme}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenTajweedRules?.('sajdah');
+                            }}
+                          />
+                        )}
                       </div>
 
                       <div
@@ -1141,6 +1199,11 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
         onOpenSearch={onOpenSearch}
         onOpenJuz={onOpenJuz}
         onOpenMenu={onOpenMenu}
+        onOpenStudio={
+          onOpenStudio && pageData.verses[0]
+            ? () => onOpenStudio(pageData.verses[0])
+            : undefined
+        }
         onPrevPage={onPrevPage}
         onNextPage={onNextPage}
         onToggleFocus={onToggleFocus}
@@ -1216,7 +1279,13 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
             ? renderMadinahLines()
             : renderFlowingSections()}
 
-        {settings.scriptType === 'tajweed' && <TajweedLegendBar theme={theme} />}
+        {!settings.pureFocusMode && (
+          <TajweedLegendBar
+            theme={theme}
+            showTajweedColors={settings.scriptType === 'tajweed'}
+            onOpenRules={onOpenTajweedRules}
+          />
+        )}
 
         {settings.showWordMeaningsOnHover && hoveredWord && (
           <div
@@ -1425,7 +1494,7 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
                   className="w-full px-4 py-2.5 flex items-center justify-between hover:opacity-80 cursor-pointer"
                 >
                   <span>مواضع وغريب الكلمة</span>
-                  <Sparkles className="w-4 h-4" style={{ color: theme.goldAccent }} />
+                  <Compass className="w-4 h-4" style={{ color: theme.goldAccent }} />
                 </button>
               )}
 
@@ -1453,7 +1522,7 @@ export const MushafPage2D: React.FC<MushafPage2DProps> = ({
                   }}
                   className="w-full px-4 py-2.5 flex items-center justify-between hover:opacity-80 cursor-pointer"
                 >
-                  <span>إنشاء صورة / فيديو بصوت القارئ</span>
+                  <span>استوديو الزاهد (صورة / فيديو)</span>
                   <Film className="w-4 h-4" style={{ color: theme.accent }} />
                 </button>
               )}

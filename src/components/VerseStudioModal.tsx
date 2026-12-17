@@ -1,21 +1,36 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
   Download,
   Film,
   Image as ImageIcon,
   Loader2,
+  Palette,
+  Search,
   Share2,
   Square,
+  Upload,
+  Video,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { SURAHS, toArabicIndicDigits } from '../data/quranFallback';
-import { QURAN_FONTS, RECITERS } from '../data/themes';
 import {
-  fetchVersesRange,
-  getAyahAudioUrl,
-} from '../services/quranApi';
+  STUDIO_PHOTO_BACKGROUNDS,
+  STUDIO_PLATFORM_SIZES,
+  STUDIO_VIDEO_SCENES,
+  StudioAspectId,
+} from '../data/studioAssets';
+import { QURAN_FONTS, RECITERS } from '../data/themes';
 import { getCachedAudioBlobUrl } from '../services/offlineStorage';
+import { fetchVersesRange, getAyahAudioUrl } from '../services/quranApi';
 import { FontId, MushafTheme, QuranVerse } from '../types/mushaf';
+import { renderRichStudioScene } from '../utils/studioSceneRenderer';
+import {
+  DecodedVerseAudio,
+  exportStudioVideo,
+} from '../utils/studioVideoExporter';
 
 interface VerseStudioModalProps {
   open: boolean;
@@ -27,9 +42,11 @@ interface VerseStudioModalProps {
   onClose: () => void;
 }
 
-type CardAspect = '9:16' | '1:1' | '16:9';
+type StudioKind = 'photo' | 'video';
+type PhotoStyleKind = 'gallery' | 'classic';
+type VideoBgKind = 'scenes' | 'animated-photo';
 
-interface CardPalette {
+interface ClassicPalette {
   id: string;
   label: string;
   bg1: string;
@@ -40,11 +57,15 @@ interface CardPalette {
   accent: string;
 }
 
-const ASPECT_DIMENSIONS: Record<CardAspect, { w: number; h: number; label: string }> = {
-  '9:16': { w: 1080, h: 1920, label: 'ستوري / ريلز (٩:١٦)' },
-  '1:1': { w: 1080, h: 1080, label: 'مربع أنيق (١:١)' },
-  '16:9': { w: 1920, h: 1080, label: 'شاشة أفقية (١٦:٩)' },
-};
+function normalizeArabicSearch(text: string): string {
+  return text
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .trim()
+    .toLowerCase();
+}
 
 function wrapRtlLines(
   ctx: CanvasRenderingContext2D,
@@ -67,6 +88,56 @@ function wrapRtlLines(
   return lines;
 }
 
+function drawCoverImage(
+  ctx: CanvasRenderingContext2D,
+  source: HTMLImageElement | HTMLVideoElement,
+  srcW: number,
+  srcH: number,
+  W: number,
+  H: number,
+  kenBurnsTimeSec?: number,
+) {
+  if (!srcW || !srcH) return;
+  const zoom =
+    kenBurnsTimeSec !== undefined
+      ? 1.04 + 0.06 * Math.sin(kenBurnsTimeSec * 0.35)
+      : 1;
+  const baseScale = Math.max(W / srcW, H / srcH) * zoom;
+  const dw = srcW * baseScale;
+  const dh = srcH * baseScale;
+  const panX =
+    kenBurnsTimeSec !== undefined
+      ? Math.sin(kenBurnsTimeSec * 0.27) * Math.min(28, (dw - W) * 0.4)
+      : 0;
+  const panY =
+    kenBurnsTimeSec !== undefined
+      ? Math.cos(kenBurnsTimeSec * 0.22) * Math.min(20, (dh - H) * 0.4)
+      : 0;
+  const dx = (W - dw) / 2 + panX;
+  const dy = (H - dh) / 2 + panY;
+  ctx.drawImage(source, dx, dy, dw, dh);
+}
+
+function drawSoftMotesOverlay(
+  ctx: CanvasRenderingContext2D,
+  goldColor: string,
+  W: number,
+  H: number,
+  t: number,
+) {
+  ctx.save();
+  for (let i = 0; i < 18; i++) {
+    const px = (((i * 197 + Math.sin(t * 0.9 + i) * 32) % W) + W) % W;
+    const py = H - ((i * 113 + t * (22 + (i % 4) * 7)) % (H + 40)) + 20;
+    ctx.fillStyle = i % 2 === 0 ? goldColor : '#FFFDF5';
+    ctx.globalAlpha = 0.25 + 0.25 * Math.sin(t * 1.8 + i);
+    ctx.beginPath();
+    ctx.arc(px, py, 2 + (i % 3) * 1.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
   open,
   initialVerse,
@@ -76,6 +147,11 @@ export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
   reciterId,
   onClose,
 }) => {
+  const [studioKind, setStudioKind] = useState<StudioKind>('photo');
+  const [photoStyleKind, setPhotoStyleKind] =
+    useState<PhotoStyleKind>('gallery');
+  const [videoBgKind, setVideoBgKind] = useState<VideoBgKind>('scenes');
+
   const [surahId, setSurahId] = useState<number>(
     initialVerse?.surahId || currentSurahId || 1,
   );
@@ -85,9 +161,26 @@ export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
   const [toVerse, setToVerse] = useState<number>(
     initialVerse?.verseNumber || 1,
   );
+  const [surahDropdownOpen, setSurahDropdownOpen] = useState(false);
+  const [surahQuery, setSurahQuery] = useState('');
+
   const [studioReciterId, setStudioReciterId] = useState<string>(reciterId);
-  const [aspect, setAspect] = useState<CardAspect>('9:16');
+  const [aspect, setAspect] = useState<StudioAspectId>('9:16');
+
+  const [selectedPhotoId, setSelectedPhotoId] = useState<string>(
+    STUDIO_PHOTO_BACKGROUNDS[0].id,
+  );
+  const [selectedVideoId, setSelectedVideoId] = useState<string>(
+    STUDIO_VIDEO_SCENES[0].id,
+  );
   const [paletteId, setPaletteId] = useState<string>('current');
+  const [textScale, setTextScale] = useState<number>(1);
+
+  const [customPhotoUrl, setCustomPhotoUrl] = useState<string | null>(null);
+  const [customVideoUrl, setCustomVideoUrl] = useState<string | null>(null);
+  const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
+  const [photoLoadedVersion, setPhotoLoadedVersion] = useState(0);
+
   const [verses, setVerses] = useState<QuranVerse[]>([]);
   const [loadingVerses, setLoadingVerses] = useState(false);
 
@@ -98,6 +191,9 @@ export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const loadedPhotoRef = useRef<HTMLImageElement | null>(null);
+  const customVideoElRef = useRef<HTMLVideoElement | null>(null);
+  const previewRafRef = useRef<number>(0);
   const cancelRecordingRef = useRef<boolean>(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -107,7 +203,20 @@ export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
     [surahId],
   );
 
-  const palettes: CardPalette[] = useMemo(
+  const filteredSurahs = useMemo(() => {
+    const q = normalizeArabicSearch(surahQuery);
+    if (!q) return SURAHS;
+    return SURAHS.filter((s) => {
+      const name = normalizeArabicSearch(s.nameArabic);
+      return (
+        name.includes(q) ||
+        String(s.id) === q ||
+        toArabicIndicDigits(s.id).includes(q)
+      );
+    });
+  }, [surahQuery]);
+
+  const classicPalettes: ClassicPalette[] = useMemo(
     () => [
       {
         id: 'current',
@@ -153,8 +262,22 @@ export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
     [theme],
   );
 
-  const activePalette =
-    palettes.find((p) => p.id === paletteId) || palettes[0];
+  const activePhotoPreset = useMemo(
+    () =>
+      STUDIO_PHOTO_BACKGROUNDS.find((p) => p.id === selectedPhotoId) ||
+      STUDIO_PHOTO_BACKGROUNDS[0],
+    [selectedPhotoId],
+  );
+
+  const activeVideoPreset = useMemo(
+    () =>
+      STUDIO_VIDEO_SCENES.find((v) => v.id === selectedVideoId) ||
+      STUDIO_VIDEO_SCENES[0],
+    [selectedVideoId],
+  );
+
+  const activeClassic =
+    classicPalettes.find((p) => p.id === paletteId) || classicPalettes[0];
 
   useEffect(() => {
     if (!open) return;
@@ -162,6 +285,8 @@ export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
     setFromVerse(initialVerse?.verseNumber || 1);
     setToVerse(initialVerse?.verseNumber || 1);
     setStudioReciterId(reciterId);
+    setSurahDropdownOpen(false);
+    setSurahQuery('');
     setErrorMsg(null);
   }, [open, initialVerse, currentSurahId, reciterId]);
 
@@ -171,7 +296,66 @@ export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
     };
   }, [videoUrl]);
 
-  // Keep verse bounds valid (max 8 verses per studio card/video for legibility & performance)
+  useEffect(() => {
+    return () => {
+      if (customPhotoUrl) URL.revokeObjectURL(customPhotoUrl);
+    };
+  }, [customPhotoUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (customVideoUrl) URL.revokeObjectURL(customVideoUrl);
+    };
+  }, [customVideoUrl]);
+
+  const needsPhotoAsset =
+    open &&
+    ((studioKind === 'photo' && photoStyleKind === 'gallery') ||
+      (studioKind === 'video' &&
+        videoBgKind === 'animated-photo' &&
+        !customVideoUrl));
+
+  useEffect(() => {
+    if (!needsPhotoAsset) return;
+    loadedPhotoRef.current = null;
+    const src = customPhotoUrl || activePhotoPreset.imageUrl;
+    const img = new Image();
+    if (!src.startsWith('blob:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      loadedPhotoRef.current = img;
+      setPhotoLoadedVersion((v) => v + 1);
+    };
+    img.onerror = () => {
+      loadedPhotoRef.current = null;
+      setPhotoLoadedVersion((v) => v + 1);
+    };
+    img.src = src;
+  }, [needsPhotoAsset, customPhotoUrl, activePhotoPreset.imageUrl]);
+
+  useEffect(() => {
+    if (!open || studioKind !== 'video' || !customVideoUrl) {
+      if (customVideoElRef.current) {
+        customVideoElRef.current.pause();
+        customVideoElRef.current = null;
+      }
+      return;
+    }
+    const vid = document.createElement('video');
+    vid.src = customVideoUrl;
+    vid.muted = true;
+    vid.loop = true;
+    vid.playsInline = true;
+    vid.play().catch(() => {});
+    customVideoElRef.current = vid;
+    return () => {
+      vid.pause();
+      vid.src = '';
+      customVideoElRef.current = null;
+    };
+  }, [open, studioKind, customVideoUrl]);
+
   useEffect(() => {
     if (!open) return;
     const clampedFrom = Math.max(1, Math.min(surahInfo.versesCount, fromVerse));
@@ -203,88 +387,156 @@ export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
     return f.fontFamily.replace(/var\([^)]+\)/g, 'Amiri Quran, Amiri, serif');
   }, [fontId]);
 
+  const aspectConfig =
+    STUDIO_PLATFORM_SIZES.find((a) => a.id === aspect) ||
+    STUDIO_PLATFORM_SIZES[0];
+
   const drawCanvasFrame = useCallback(
-    (activeIdx: number, progressPct: number) => {
+    (activeIdx: number, progressPct: number, animTimeSec = 1.4) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
-      const dims = ASPECT_DIMENSIONS[aspect];
-      if (canvas.width !== dims.w || canvas.height !== dims.h) {
-        canvas.width = dims.w;
-        canvas.height = dims.h;
+      const W = aspectConfig.w;
+      const H = aspectConfig.h;
+      if (canvas.width !== W || canvas.height !== H) {
+        canvas.width = W;
+        canvas.height = H;
       }
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const W = dims.w;
-      const H = dims.h;
-      const pal = activePalette;
+      const isClassic = studioKind === 'photo' && photoStyleKind === 'classic';
+      const isAnimatedPhotoVideo =
+        studioKind === 'video' &&
+        videoBgKind === 'animated-photo' &&
+        !customVideoUrl;
 
-      // Backdrop Gradient
-      const grad = ctx.createLinearGradient(0, 0, W, H);
-      grad.addColorStop(0, pal.bg1);
-      grad.addColorStop(1, pal.bg2);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, H);
+      const goldColor =
+        studioKind === 'video'
+          ? isAnimatedPhotoVideo
+            ? activePhotoPreset.goldColor
+            : activeVideoPreset.goldColor
+          : isClassic
+            ? activeClassic.gold
+            : activePhotoPreset.goldColor;
+      const accentColor =
+        studioKind === 'video'
+          ? isAnimatedPhotoVideo
+            ? activePhotoPreset.accentColor
+            : activeVideoPreset.accentColor
+          : isClassic
+            ? activeClassic.accent
+            : activePhotoPreset.accentColor;
+      const textColor =
+        studioKind === 'video'
+          ? isAnimatedPhotoVideo
+            ? activePhotoPreset.textColor
+            : activeVideoPreset.textColor
+          : isClassic
+            ? activeClassic.text
+            : activePhotoPreset.textColor;
 
-      // Subtle Islamic Geometric Border Lattice
-      ctx.save();
-      ctx.strokeStyle = pal.gold;
-      ctx.globalAlpha = 0.16;
-      ctx.lineWidth = 2;
-      const step = 96;
-      for (let x = 0; x < W; x += step) {
-        for (let y = 0; y < H; y += step) {
-          ctx.beginPath();
-          ctx.moveTo(x + step / 2, y + 10);
-          ctx.lineTo(x + step - 10, y + step / 2);
-          ctx.lineTo(x + step / 2, y + step - 10);
-          ctx.lineTo(x + 10, y + step / 2);
-          ctx.closePath();
-          ctx.stroke();
+      if (studioKind === 'photo' && photoStyleKind === 'gallery') {
+        const grad = ctx.createLinearGradient(0, 0, W, H);
+        grad.addColorStop(0, activePhotoPreset.fallbackGrad[0]);
+        grad.addColorStop(1, activePhotoPreset.fallbackGrad[1]);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+
+        const img = loadedPhotoRef.current;
+        if (img && img.complete && img.naturalWidth > 0) {
+          drawCoverImage(ctx, img, img.naturalWidth, img.naturalHeight, W, H);
         }
-      }
-      ctx.restore();
+        ctx.fillStyle = activePhotoPreset.scrimRgba;
+        ctx.fillRect(0, 0, W, H);
+      } else if (studioKind === 'video') {
+        const vid = customVideoElRef.current;
+        if (customVideoUrl && vid && vid.readyState >= 2) {
+          drawCoverImage(ctx, vid, vid.videoWidth, vid.videoHeight, W, H);
+          ctx.fillStyle = 'rgba(6, 12, 18, 0.52)';
+          ctx.fillRect(0, 0, W, H);
+        } else if (isAnimatedPhotoVideo) {
+          const grad = ctx.createLinearGradient(0, 0, W, H);
+          grad.addColorStop(0, activePhotoPreset.fallbackGrad[0]);
+          grad.addColorStop(1, activePhotoPreset.fallbackGrad[1]);
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, W, H);
 
-      // Inner Illuminated Card
-      const pad = Math.round(Math.min(W, H) * 0.065);
+          const img = loadedPhotoRef.current;
+          if (img && img.complete && img.naturalWidth > 0) {
+            drawCoverImage(
+              ctx,
+              img,
+              img.naturalWidth,
+              img.naturalHeight,
+              W,
+              H,
+              animTimeSec,
+            );
+          }
+          ctx.fillStyle = activePhotoPreset.scrimRgba;
+          ctx.fillRect(0, 0, W, H);
+          drawSoftMotesOverlay(ctx, goldColor, W, H, animTimeSec);
+        } else {
+          renderRichStudioScene(
+            ctx,
+            activeVideoPreset.sceneKind,
+            activeVideoPreset.grad,
+            activeVideoPreset.particleColor,
+            activeVideoPreset.goldColor,
+            W,
+            H,
+            animTimeSec,
+          );
+        }
+      } else {
+        const grad = ctx.createLinearGradient(0, 0, W, H);
+        grad.addColorStop(0, activeClassic.bg1);
+        grad.addColorStop(1, activeClassic.bg2);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+      }
+
+      const pad = Math.round(Math.min(W, H) * 0.048);
       const cardX = pad;
       const cardY = pad;
       const cardW = W - pad * 2;
       const cardH = H - pad * 2;
 
       ctx.save();
-      ctx.fillStyle = pal.cardBg;
+      ctx.fillStyle = isClassic ? activeClassic.cardBg : 'rgba(6, 12, 16, 0.28)';
       ctx.beginPath();
-      ctx.roundRect(cardX, cardY, cardW, cardH, 36);
+      ctx.roundRect(cardX, cardY, cardW, cardH, 32);
       ctx.fill();
-      ctx.lineWidth = 5;
-      ctx.strokeStyle = pal.gold;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = goldColor;
       ctx.stroke();
 
-      // Double inner gold hairline
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = pal.accent;
+      ctx.lineWidth = 1.6;
+      ctx.globalAlpha = 0.72;
+      ctx.strokeStyle = goldColor;
       ctx.beginPath();
-      ctx.roundRect(cardX + 16, cardY + 16, cardW - 32, cardH - 32, 26);
+      ctx.roundRect(cardX + 14, cardY + 14, cardW - 28, cardH - 28, 24);
       ctx.stroke();
       ctx.restore();
 
-      // Top Surah Cartouche
-      const headerH = Math.round(H * 0.085);
-      const headerY = cardY + 42;
+      const isWideCompact = aspect === '2:1';
+      const headerH = isWideCompact ? 54 : Math.round(H * 0.072);
+      const headerY = cardY + (isWideCompact ? 22 : 34);
       ctx.save();
-      ctx.fillStyle = pal.accent;
+      ctx.fillStyle = accentColor;
+      ctx.globalAlpha = 0.92;
       ctx.beginPath();
-      ctx.roundRect(cardX + 64, headerY, cardW - 128, headerH, 24);
+      ctx.roundRect(cardX + 56, headerY, cardW - 112, headerH, 20);
       ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = pal.gold;
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = goldColor;
       ctx.stroke();
 
       ctx.fillStyle = '#FAF4E4';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `bold ${Math.round(headerH * 0.48)}px "Amiri", serif`;
+      ctx.font = `bold ${Math.round(headerH * 0.46)}px "Amiri", serif`;
       const rangeLabel =
         fromVerse === toVerse
           ? `الآية ${toArabicIndicDigits(fromVerse)}`
@@ -296,152 +548,217 @@ export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
       );
       ctx.restore();
 
-      // Main Quran Verses Rendering
-      const contentTop = headerY + headerH + 46;
-      const footerH = 120;
-      const contentBottom = cardY + cardH - footerH;
-      const availH = contentBottom - contentTop;
-      const maxTextW = cardW - 120;
+      const footerZoneH = isWideCompact ? 96 : 142;
+      const contentTop = headerY + headerH + (isWideCompact ? 22 : 36);
+      const contentBottom = cardY + cardH - footerZoneH;
+      const availH = Math.max(120, contentBottom - contentTop);
+      const maxTextW = cardW - 110;
 
       const joinedText = verses
         .map(
           (v) =>
-            `${v.textUthmani} ﴿${toArabicIndicDigits(v.verseNumber)}﴾`,
+            `${v.textUthmani.replace(/[\s\u06DD\u0660-\u0669\u06F0-\u06F90-9۝]+$/g, '')} ﴿${toArabicIndicDigits(v.verseNumber)}﴾`,
         )
         .join('  ');
 
       const displayString =
         joinedText || 'بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ ﴿١﴾';
 
-      // Auto-fit font size so multi-verse cards always stay comfortably inside frame
-      let fontSize = aspect === '16:9' ? 54 : 58;
-      if (verses.length >= 4) fontSize = 44;
-      if (verses.length >= 6) fontSize = 38;
+      let baseFontSize = isWideCompact ? 38 : aspect === '16:9' ? 54 : 58;
+      if (verses.length >= 4) baseFontSize = Math.round(baseFontSize * 0.78);
+      if (verses.length >= 6) baseFontSize = Math.round(baseFontSize * 0.85);
+
+      let fontSize = Math.round(baseFontSize * textScale);
 
       ctx.direction = 'rtl';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
       let wrappedLines: string[] = [];
-      let lineHeight = Math.round(fontSize * 1.9);
+      let lineHeight = Math.round(fontSize * 1.85);
 
-      while (fontSize >= 24) {
+      while (fontSize >= 20) {
         ctx.font = `600 ${fontSize}px "Amiri Quran", "Amiri", ${resolvedFontFamily}`;
         wrappedLines = wrapRtlLines(ctx, displayString, maxTextW);
-        lineHeight = Math.round(fontSize * 1.85);
+        lineHeight = Math.round(fontSize * 1.82);
         if (wrappedLines.length * lineHeight <= availH) break;
-        fontSize -= 3;
+        fontSize -= 2;
       }
 
       const totalBlockH = wrappedLines.length * lineHeight;
-      let startY = contentTop + Math.max(20, (availH - totalBlockH) / 2) + lineHeight / 2;
+      let startY =
+        contentTop + Math.max(10, (availH - totalBlockH) / 2) + lineHeight / 2;
 
-      // Active Verse Spotlight Pill if recording video
       if (activeIdx >= 0 && verses[activeIdx]) {
         ctx.save();
-        ctx.fillStyle = pal.gold;
-        ctx.globalAlpha = 0.14;
+        ctx.fillStyle = goldColor;
+        ctx.globalAlpha = 0.1;
         ctx.beginPath();
-        ctx.roundRect(cardX + 46, contentTop, cardW - 92, availH, 22);
-        ctx.fill();
-        ctx.restore();
-      }
-
-      ctx.fillStyle = pal.text;
-      ctx.font = `600 ${fontSize}px "Amiri Quran", "Amiri", ${resolvedFontFamily}`;
-      for (const line of wrappedLines) {
-        ctx.fillText(line, W / 2, startY);
-        startY += lineHeight;
-      }
-
-      // Active Video Progress Bar + Reciter Tag + Watermark Footer
-      const reciterObj =
-        RECITERS.find((r) => r.id === studioReciterId) || RECITERS[0];
-      const footerY = cardY + cardH - 58;
-
-      if (progressPct >= 0) {
-        const barW = cardW - 140;
-        const barX = cardX + 70;
-        const barY = footerY - 36;
-        ctx.save();
-        ctx.fillStyle = pal.gold;
-        ctx.globalAlpha = 0.25;
-        ctx.beginPath();
-        ctx.roundRect(barX, barY, barW, 8, 4);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = pal.accent;
-        ctx.beginPath();
-        ctx.roundRect(barX, barY, Math.max(12, barW * progressPct), 8, 4);
+        ctx.roundRect(cardX + 42, contentTop, cardW - 84, availH, 20);
         ctx.fill();
         ctx.restore();
       }
 
       ctx.save();
-      ctx.fillStyle = pal.accent;
+      ctx.fillStyle = textColor;
+      ctx.shadowColor = isClassic ? 'transparent' : 'rgba(0,0,0,0.65)';
+      ctx.shadowBlur = isClassic ? 0 : 12;
+      ctx.font = `600 ${fontSize}px "Amiri Quran", "Amiri", ${resolvedFontFamily}`;
+      for (const line of wrappedLines) {
+        ctx.fillText(line, W / 2, startY);
+        startY += lineHeight;
+      }
+      ctx.restore();
+
+      const reciterObj =
+        RECITERS.find((r) => r.id === studioReciterId) || RECITERS[0];
+      const reciterY = cardY + cardH - (isWideCompact ? 62 : 90);
+      const permanentFooterY = cardY + cardH - (isWideCompact ? 32 : 44);
+
+      if (progressPct >= 0) {
+        const barW = cardW - 140;
+        const barX = cardX + 70;
+        const barY = reciterY - 26;
+        ctx.save();
+        ctx.fillStyle = goldColor;
+        ctx.globalAlpha = 0.25;
+        ctx.beginPath();
+        ctx.roundRect(barX, barY, barW, 7, 4);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = goldColor;
+        ctx.beginPath();
+        ctx.roundRect(barX, barY, Math.max(12, barW * progressPct), 7, 4);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.save();
       ctx.textAlign = 'center';
-      ctx.font = `bold 28px "Amiri", sans-serif`;
+      if (studioKind === 'video') {
+        ctx.fillStyle = '#F7E7B4';
+        ctx.font = `bold ${isWideCompact ? 20 : 25}px "Amiri", sans-serif`;
+        ctx.fillText(`بصوت القارئ: ${reciterObj.nameAr}`, W / 2, reciterY);
+      }
+
+      ctx.fillStyle = goldColor;
+      ctx.fillRect(
+        cardX + 90,
+        permanentFooterY - (isWideCompact ? 18 : 22),
+        cardW - 180,
+        1.5,
+      );
+
+      ctx.fillStyle = isClassic ? textColor : '#FFFFFF';
+      ctx.font = `bold ${isWideCompact ? 21 : 27}px "Amiri", sans-serif`;
       ctx.fillText(
-        `بصوت القارئ: ${reciterObj.nameAr}   ·   مصحف الزاهد الميسر`,
+        'موسوعة الزاهد الإسلامية الشاملة - مصحف الزاهد الميسر',
         W / 2,
-        footerY,
+        permanentFooterY + (isWideCompact ? 4 : 6),
       );
       ctx.restore();
     },
     [
-      activePalette,
+      activeClassic,
+      activePhotoPreset,
+      activeVideoPreset,
       aspect,
+      aspectConfig,
+      customVideoUrl,
       fromVerse,
+      photoStyleKind,
       resolvedFontFamily,
+      studioKind,
       studioReciterId,
       surahInfo.nameArabic,
+      textScale,
       toVerse,
       verses,
+      videoBgKind,
     ],
   );
 
   useEffect(() => {
     if (!open || generatingVideo) return;
-    drawCanvasFrame(-1, -1);
-  }, [open, generatingVideo, drawCanvasFrame]);
+    cancelAnimationFrame(previewRafRef.current);
 
-  const handleDownloadImage = () => {
-    drawCanvasFrame(-1, -1);
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    canvas.toBlob((blob) => {
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `zahid-mushaf-${surahId}-${fromVerse}-${toVerse}.png`;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }, 'image/png');
+    if (studioKind === 'video') {
+      const start = performance.now();
+      const loop = (now: number) => {
+        drawCanvasFrame(-1, -1, (now - start) / 1000);
+        previewRafRef.current = requestAnimationFrame(loop);
+      };
+      previewRafRef.current = requestAnimationFrame(loop);
+      return () => cancelAnimationFrame(previewRafRef.current);
+    }
+
+    drawCanvasFrame(-1, -1, 1.4);
+  }, [open, generatingVideo, studioKind, drawCanvasFrame, photoLoadedVersion]);
+
+  const handleUploadCustomPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (customPhotoUrl) URL.revokeObjectURL(customPhotoUrl);
+    setCustomPhotoUrl(URL.createObjectURL(file));
+    setStudioKind('photo');
+    setPhotoStyleKind('gallery');
+    e.target.value = '';
   };
 
-  const handleShareImage = () => {
-    drawCanvasFrame(-1, -1);
+  const handleUploadCustomVideo = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (customVideoUrl) URL.revokeObjectURL(customVideoUrl);
+    setCustomVideoUrl(URL.createObjectURL(file));
+    setStudioKind('video');
+    e.target.value = '';
+  };
+
+  const exportSafePngBlob = (): Promise<Blob | null> => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    canvas.toBlob(async (blob) => {
-      if (!blob) return;
-      const file = new File(
-        [blob],
-        `zahid-mushaf-${surahId}-${fromVerse}.png`,
-        { type: 'image/png' },
-      );
-      if (navigator.share && navigator.canShare?.({ files: [file] })) {
-        await navigator
-          .share({
-            files: [file],
-            title: `سورة ${surahInfo.nameArabic}`,
-          })
-          .catch(() => {});
-      } else {
-        handleDownloadImage();
+    if (!canvas) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      try {
+        canvas.toBlob((blob) => resolve(blob), 'image/png');
+      } catch {
+        loadedPhotoRef.current = null;
+        drawCanvasFrame(-1, -1, 1.4);
+        canvas.toBlob((blob) => resolve(blob), 'image/png');
       }
-    }, 'image/png');
+    });
+  };
+
+  const handleDownloadImage = async () => {
+    drawCanvasFrame(-1, -1, 1.4);
+    const blob = await exportSafePngBlob();
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `zahid-studio-${surahId}-${fromVerse}-${toVerse}.png`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleShareImage = async () => {
+    drawCanvasFrame(-1, -1, 1.4);
+    const blob = await exportSafePngBlob();
+    if (!blob) return;
+    const file = new File(
+      [blob],
+      `zahid-studio-${surahId}-${fromVerse}.png`,
+      { type: 'image/png' },
+    );
+    if (navigator.share && navigator.canShare?.({ files: [file] })) {
+      await navigator
+        .share({
+          files: [file],
+          title: `سورة ${surahInfo.nameArabic}`,
+        })
+        .catch(() => {});
+    } else {
+      handleDownloadImage();
+    }
   };
 
   const stopRecordingEarly = () => {
@@ -462,36 +779,33 @@ export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
   const handleGenerateVideo = async () => {
     if (generatingVideo || verses.length === 0) return;
     setErrorMsg(null);
+    cancelAnimationFrame(previewRafRef.current);
+
     if (videoUrl) {
       URL.revokeObjectURL(videoUrl);
       setVideoUrl(null);
     }
 
-    if (typeof MediaRecorder === 'undefined') {
-      setErrorMsg('متصفحك لا يدعم تسجيل الفيديو؛ يمكنك تصدير بطاقة صورة PNG.');
-      return;
-    }
-
     cancelRecordingRef.current = false;
     setGeneratingVideo(true);
-    setVideoProgressText('جاري تجهيز صوت القارئ للآيات...');
+    setVideoProgressText('جاري تجهيز صوت القارئ...');
 
+    let decodeCtx: AudioContext | null = null;
     try {
       const AudioCtx =
-        window.AudioContext || (window as any).webkitAudioContext;
-      const audioCtx = new AudioCtx();
-      audioCtxRef.current = audioCtx;
-      if (audioCtx.state === 'suspended') {
-        await audioCtx.resume();
-      }
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      decodeCtx = new AudioCtx();
+      audioCtxRef.current = decodeCtx;
 
-      const decodedBuffers: { verse: QuranVerse; buffer: AudioBuffer }[] = [];
+      const decodedBuffers: DecodedVerseAudio[] = [];
 
       for (let i = 0; i < verses.length; i++) {
         if (cancelRecordingRef.current) return;
         const v = verses[i];
         setVideoProgressText(
-          `جاري تحميل صوت الآية ${toArabicIndicDigits(v.verseNumber)} (${toArabicIndicDigits(i + 1)}/${toArabicIndicDigits(verses.length)})...`,
+          `تجهيز الآية ${toArabicIndicDigits(v.verseNumber)}...`,
         );
 
         const primaryUrl = getAyahAudioUrl(
@@ -507,128 +821,70 @@ export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
         const res = await fetch(fetchTarget);
         if (!res.ok) throw new Error('تعذر جلب ملف التلاوة.');
         const arrBuf = await res.arrayBuffer();
-        const audioBuf = await audioCtx.decodeAudioData(arrBuf);
+        const audioBuf = await decodeCtx.decodeAudioData(arrBuf);
         if (cachedBlobUrl) URL.revokeObjectURL(cachedBlobUrl);
         decodedBuffers.push({ verse: v, buffer: audioBuf });
       }
 
+      await decodeCtx.close().catch(() => {});
+      decodeCtx = null;
+      audioCtxRef.current = null;
+
       if (cancelRecordingRef.current) return;
 
-      const dest = audioCtx.createMediaStreamDestination();
       const canvas = canvasRef.current;
       if (!canvas) throw new Error('Canvas not mounted');
 
-      drawCanvasFrame(0, 0);
-      const canvasStream = canvas.captureStream(30);
-      const combined = new MediaStream([
-        ...canvasStream.getVideoTracks(),
-        ...dest.stream.getAudioTracks(),
-      ]);
-
-      const mimeCandidates = [
-        'video/mp4;codecs=avc1,mp4a.40.2',
-        'video/webm;codecs=vp9,opus',
-        'video/webm;codecs=vp8,opus',
-        'video/webm',
-      ];
-      const chosenMime =
-        mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-      setVideoExt(chosenMime.includes('mp4') ? 'mp4' : 'webm');
-
-      const recorder = chosenMime
-        ? new MediaRecorder(combined, {
-            mimeType: chosenMime,
-            videoBitsPerSecond: 3_500_000,
-          })
-        : new MediaRecorder(combined);
-      recorderRef.current = recorder;
-
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunks.push(ev.data);
-      };
-
-      const totalDuration = decodedBuffers.reduce(
-        (sum, b) => sum + b.buffer.duration,
-        0,
-      );
-
-      // Build timeline intervals
-      const timeline: {
-        idx: number;
-        startOffset: number;
-        endOffset: number;
-      }[] = [];
-      let cursor = 0;
-      decodedBuffers.forEach((item, idx) => {
-        timeline.push({
-          idx,
-          startOffset: cursor,
-          endOffset: cursor + item.buffer.duration,
-        });
-        cursor += item.buffer.duration;
-      });
-
-      const finishedPromise = new Promise<void>((resolve) => {
-        recorder.onstop = () => {
-          if (!cancelRecordingRef.current && chunks.length > 0) {
-            const outBlob = new Blob(chunks, {
-              type: chosenMime || 'video/webm',
-            });
-            setVideoUrl(URL.createObjectURL(outBlob));
-          }
-          resolve();
-        };
-      });
-
-      recorder.start(200);
-      const baseStartTime = audioCtx.currentTime + 0.08;
-
-      decodedBuffers.forEach((item, idx) => {
-        const src = audioCtx.createBufferSource();
-        src.buffer = item.buffer;
-        src.connect(dest);
-        src.start(baseStartTime + timeline[idx].startOffset);
-      });
-
-      await new Promise<void>((resolve) => {
-        const renderLoop = () => {
-          if (cancelRecordingRef.current) {
-            resolve();
-            return;
-          }
-          const elapsed = audioCtx.currentTime - baseStartTime;
-          if (elapsed >= totalDuration + 0.15) {
-            drawCanvasFrame(decodedBuffers.length - 1, 1);
-            resolve();
-            return;
-          }
-          const clamped = Math.max(0, elapsed);
-          const pct = Math.min(1, clamped / Math.max(0.1, totalDuration));
-          const activeSlot =
-            timeline.find((t) => clamped >= t.startOffset && clamped < t.endOffset) ||
-            timeline[timeline.length - 1];
-          setVideoProgressText(
-            `جاري تسجيل الفيديو: ${Math.round(pct * 100)}٪`,
-          );
-          drawCanvasFrame(activeSlot?.idx ?? 0, pct);
-          requestAnimationFrame(renderLoop);
-        };
-        requestAnimationFrame(renderLoop);
-      });
-
-      if (recorder.state !== 'inactive') {
-        recorder.stop();
+      drawCanvasFrame(0, 0, 0);
+      try {
+        canvas.getContext('2d')?.getImageData(0, 0, 1, 1);
+      } catch {
+        loadedPhotoRef.current = null;
+        drawCanvasFrame(0, 0, 0);
       }
-      await finishedPromise;
-      await audioCtx.close().catch(() => {});
+
+      const result = await exportStudioVideo({
+        width: aspectConfig.w,
+        height: aspectConfig.h,
+        decodedBuffers,
+        hasCustomVideo: Boolean(customVideoUrl && customVideoElRef.current),
+        canvas,
+        drawFrame: drawCanvasFrame,
+        isCancelled: () => cancelRecordingRef.current,
+        onProgress: (_pct, text) => setVideoProgressText(text),
+        onFallbackRecorderCreated: (rec) => {
+          recorderRef.current = rec;
+        },
+      });
+
+      if (cancelRecordingRef.current) return;
+
+      const objectUrl = URL.createObjectURL(result.blob);
+      setVideoExt(result.ext);
+      setVideoUrl(objectUrl);
+
+      // Auto-download immediately in one click when ready
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = `zahid-studio-${surahId}-${fromVerse}-${toVerse}.${result.ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
     } catch (err) {
+      if (err instanceof Error && err.message === 'CANCELLED') {
+        return;
+      }
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'تعذر إنشاء الفيديو، يمكنك تصدير الصورة أو إعادة المحاولة.',
+          : 'تعذر إنشاء الفيديو، يمكنك حفظ الصورة أو إعادة المحاولة.',
       );
     } finally {
+      if (decodeCtx) {
+        decodeCtx.close().catch(() => {});
+      }
+      recorderRef.current = null;
+      audioCtxRef.current = null;
       setGeneratingVideo(false);
     }
   };
@@ -637,37 +893,79 @@ export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/65"
+      className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-black/65"
       onClick={() => {
         if (!generatingVideo) onClose();
       }}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl border-2 shadow-2xl overflow-hidden"
+        className="w-full max-w-3xl h-[94dvh] max-h-[94dvh] flex flex-col rounded-2xl border-2 shadow-2xl overflow-hidden"
         style={{
           backgroundColor: theme.surfaceBg,
           borderColor: theme.goldAccent,
           color: theme.uiText,
         }}
       >
-        {/* Header */}
+        {/* Top Compact Header with Immediate Image / Video Mode Switcher */}
         <div
-          className="px-4 py-3 border-b flex items-center justify-between gap-2 shrink-0"
-          style={{ borderColor: theme.surfaceBorder, backgroundColor: theme.pageBg }}
+          className="px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0"
+          style={{
+            borderColor: theme.surfaceBorder,
+            backgroundColor: theme.pageBg,
+          }}
         >
-          <div className="min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Film
+              className="w-4 h-4 shrink-0"
+              style={{ color: theme.goldAccent }}
+            />
             <h3
-              className="text-sm sm:text-base font-bold flex items-center gap-1.5 truncate"
+              className="text-sm sm:text-base font-bold truncate"
               style={{ color: theme.accent }}
             >
-              <Film className="w-4 h-4 shrink-0" />
-              <span>استوديو البطاقات المصورة والفيديو بصوت القارئ</span>
+              استوديو الزاهد
             </h3>
-            <p className="text-[11px]" style={{ color: theme.mutedText }}>
-              صمّم بطاقة أو فيديو تلاوة قصير جاهز للمشاركة
-            </p>
           </div>
+
+          {/* Primary Top Switcher: صورة | فيديو */}
+          <div
+            className="flex items-center p-0.5 rounded-xl border gap-0.5"
+            style={{
+              backgroundColor: theme.surfaceBg,
+              borderColor: theme.goldAccent,
+            }}
+          >
+            <button
+              type="button"
+              disabled={generatingVideo}
+              onClick={() => setStudioKind('photo')}
+              className="px-3 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+              style={{
+                backgroundColor:
+                  studioKind === 'photo' ? theme.accent : 'transparent',
+                color: studioKind === 'photo' ? theme.pageBg : theme.uiText,
+              }}
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              <span>صورة</span>
+            </button>
+            <button
+              type="button"
+              disabled={generatingVideo}
+              onClick={() => setStudioKind('video')}
+              className="px-3 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+              style={{
+                backgroundColor:
+                  studioKind === 'video' ? theme.accent : 'transparent',
+                color: studioKind === 'video' ? theme.pageBg : theme.uiText,
+              }}
+            >
+              <Video className="w-3.5 h-3.5" />
+              <span>فيديو</span>
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => {
@@ -675,228 +973,669 @@ export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
               onClose();
             }}
             aria-label="إغلاق"
-            className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer"
+            className="w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer shrink-0"
             style={{ borderColor: theme.surfaceBorder, color: theme.uiText }}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Controls Column */}
-          <div className="space-y-3 text-xs">
-            <div>
-              <label className="block font-bold mb-1" style={{ color: theme.accent }}>
-                السورة ونطاق الآيات (بحد أقصى ٨ آيات)
-              </label>
-              <select
-                value={surahId}
+        {/* FIXED TOP LIVE PREVIEW (Always pinned & visible while scrolling controls below!) */}
+        <div
+          className="shrink-0 h-[34dvh] sm:h-[38dvh] min-h-[210px] w-full px-3 py-2 border-b flex items-center justify-center relative overflow-hidden"
+          style={{
+            backgroundColor: theme.canvasBg,
+            borderColor: theme.surfaceBorder,
+          }}
+        >
+          {loadingVerses ? (
+            <div
+              className="flex flex-col items-center gap-2 text-xs"
+              style={{ color: theme.mutedText }}
+            >
+              <Loader2
+                className="w-6 h-6 animate-spin"
+                style={{ color: theme.accent }}
+              />
+              <span>جاري تجهيز الآيات...</span>
+            </div>
+          ) : (
+            <canvas
+              ref={canvasRef}
+              className="max-w-full max-h-full w-auto h-auto rounded-xl shadow-lg object-contain"
+            />
+          )}
+        </div>
+
+        {/* SCROLLABLE CONTROLS BELOW PREVIEW */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3 text-xs">
+          {/* SINGLE-ROW: Searchable Surah + من + إلى */}
+          <div className="relative">
+            <div className="flex items-center gap-1.5 w-full">
+              {/* Searchable Surah Trigger */}
+              <button
+                type="button"
                 disabled={generatingVideo}
-                onChange={(e) => {
-                  const id = Number(e.target.value);
-                  setSurahId(id);
-                  setFromVerse(1);
-                  setToVerse(Math.min(3, SURAHS.find((s) => s.id === id)?.versesCount || 1));
-                }}
-                className="w-full px-3 py-2 rounded-xl border font-bold"
+                onClick={() => setSurahDropdownOpen((v) => !v)}
+                className="flex-1 min-w-0 h-9 px-2.5 rounded-xl border font-bold flex items-center justify-between gap-1.5 cursor-pointer"
                 style={{
                   backgroundColor: theme.pageBg,
-                  borderColor: theme.surfaceBorder,
+                  borderColor: surahDropdownOpen
+                    ? theme.goldAccent
+                    : theme.surfaceBorder,
                   color: theme.uiText,
                 }}
               >
-                {SURAHS.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {toArabicIndicDigits(s.id)}. سورة {s.nameArabic}
-                  </option>
-                ))}
-              </select>
-            </div>
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <Search
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: theme.accent }}
+                  />
+                  <span className="truncate">
+                    سورة {surahInfo.nameArabic}
+                  </span>
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-70" />
+              </button>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block font-semibold mb-1">من الآية</label>
+              {/* From Ayah */}
+              <div
+                className="h-9 px-2 rounded-xl border flex items-center gap-1 shrink-0"
+                style={{
+                  backgroundColor: theme.pageBg,
+                  borderColor: theme.surfaceBorder,
+                }}
+              >
+                <span
+                  className="text-[11px] font-bold"
+                  style={{ color: theme.mutedText }}
+                >
+                  من
+                </span>
                 <input
                   type="number"
                   min={1}
                   max={surahInfo.versesCount}
                   disabled={generatingVideo}
                   value={fromVerse}
-                  onChange={(e) => setFromVerse(Math.max(1, Number(e.target.value)))}
-                  className="w-full px-3 py-1.5 rounded-xl border font-bold tabular-nums"
-                  style={{
-                    backgroundColor: theme.pageBg,
-                    borderColor: theme.surfaceBorder,
-                    color: theme.uiText,
-                  }}
+                  onChange={(e) =>
+                    setFromVerse(Math.max(1, Number(e.target.value)))
+                  }
+                  className="w-11 text-center font-bold tabular-nums bg-transparent outline-none"
                 />
               </div>
-              <div>
-                <label className="block font-semibold mb-1">إلى الآية</label>
+
+              {/* To Ayah */}
+              <div
+                className="h-9 px-2 rounded-xl border flex items-center gap-1 shrink-0"
+                style={{
+                  backgroundColor: theme.pageBg,
+                  borderColor: theme.surfaceBorder,
+                }}
+              >
+                <span
+                  className="text-[11px] font-bold"
+                  style={{ color: theme.mutedText }}
+                >
+                  إلى
+                </span>
                 <input
                   type="number"
                   min={fromVerse}
                   max={Math.min(surahInfo.versesCount, fromVerse + 7)}
                   disabled={generatingVideo}
                   value={toVerse}
-                  onChange={(e) => setToVerse(Math.max(fromVerse, Number(e.target.value)))}
-                  className="w-full px-3 py-1.5 rounded-xl border font-bold tabular-nums"
-                  style={{
-                    backgroundColor: theme.pageBg,
-                    borderColor: theme.surfaceBorder,
-                    color: theme.uiText,
-                  }}
+                  onChange={(e) =>
+                    setToVerse(Math.max(fromVerse, Number(e.target.value)))
+                  }
+                  className="w-11 text-center font-bold tabular-nums bg-transparent outline-none"
                 />
               </div>
             </div>
 
-            <div>
-              <label className="block font-bold mb-1" style={{ color: theme.accent }}>
-                صوت القارئ في الفيديو
-              </label>
-              <select
-                value={studioReciterId}
-                disabled={generatingVideo}
-                onChange={(e) => setStudioReciterId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border font-bold"
+            {/* Searchable Surah Popover List */}
+            {surahDropdownOpen && (
+              <div
+                className="mt-1.5 rounded-xl border-2 shadow-xl overflow-hidden"
                 style={{
                   backgroundColor: theme.pageBg,
-                  borderColor: theme.surfaceBorder,
-                  color: theme.uiText,
+                  borderColor: theme.goldAccent,
                 }}
               >
-                {RECITERS.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.nameAr} ({r.styleAr})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Aspect Ratio Selector */}
-            <div>
-              <label className="block font-bold mb-1" style={{ color: theme.accent }}>
-                مقاس البطاقة والفيديو
-              </label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(Object.keys(ASPECT_DIMENSIONS) as CardAspect[]).map((asp) => {
-                  const active = aspect === asp;
-                  return (
+                <div
+                  className="p-2 border-b flex items-center gap-2"
+                  style={{ borderColor: theme.surfaceBorder }}
+                >
+                  <Search
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: theme.accent }}
+                  />
+                  <input
+                    type="text"
+                    value={surahQuery}
+                    onChange={(e) => setSurahQuery(e.target.value)}
+                    placeholder="ابحث عن السورة بالاسم أو الرقم..."
+                    autoFocus
+                    className="flex-1 bg-transparent outline-none text-xs font-medium"
+                  />
+                  {surahQuery && (
                     <button
-                      key={asp}
                       type="button"
-                      disabled={generatingVideo}
-                      onClick={() => setAspect(asp)}
-                      className="py-2 px-1.5 rounded-xl border font-bold text-[11px] cursor-pointer"
-                      style={{
-                        backgroundColor: active ? theme.accent : theme.pageBg,
-                        color: active ? theme.pageBg : theme.uiText,
-                        borderColor: active ? theme.accent : theme.surfaceBorder,
-                      }}
+                      onClick={() => setSurahQuery('')}
+                      className="cursor-pointer opacity-70"
                     >
-                      {asp}
+                      <X className="w-3.5 h-3.5" />
                     </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Card Style Selector */}
-            <div>
-              <label className="block font-bold mb-1" style={{ color: theme.accent }}>
-                تصميم الخلفية والتذهيب
-              </label>
-              <div className="grid grid-cols-2 gap-1.5">
-                {palettes.map((p) => {
-                  const active = paletteId === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      disabled={generatingVideo}
-                      onClick={() => setPaletteId(p.id)}
-                      className="px-2.5 py-2 rounded-xl border font-bold text-[11px] flex items-center gap-2 cursor-pointer"
-                      style={{
-                        backgroundColor: active ? theme.ayahHighlight : theme.pageBg,
-                        borderColor: active ? theme.accent : theme.surfaceBorder,
-                      }}
-                    >
-                      <span
-                        className="w-4 h-4 rounded-full border shrink-0"
-                        style={{
-                          background: `linear-gradient(135deg, ${p.bg1}, ${p.bg2})`,
-                          borderColor: p.gold,
+                  )}
+                </div>
+                <div className="max-h-44 overflow-y-auto divide-y" style={{ borderColor: theme.surfaceBorder }}>
+                  {filteredSurahs.map((s) => {
+                    const active = s.id === surahId;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          setSurahId(s.id);
+                          setFromVerse(1);
+                          setToVerse(Math.min(3, s.versesCount));
+                          setSurahDropdownOpen(false);
+                          setSurahQuery('');
                         }}
-                      />
-                      <span className="truncate">{p.label}</span>
-                    </button>
-                  );
-                })}
+                        className="w-full px-3 py-2 text-right flex items-center justify-between cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? theme.ayahHighlight
+                            : 'transparent',
+                          color: active ? theme.accent : theme.uiText,
+                        }}
+                      >
+                        <span className="font-bold">
+                          {toArabicIndicDigits(s.id)}. سورة {s.nameArabic}
+                        </span>
+                        <span
+                          className="text-[10px]"
+                          style={{ color: theme.mutedText }}
+                        >
+                          {toArabicIndicDigits(s.versesCount)} آية
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {filteredSurahs.length === 0 && (
+                    <div
+                      className="p-3 text-center text-xs"
+                      style={{ color: theme.mutedText }}
+                    >
+                      لا توجد سورة مطابقة
+                    </div>
+                  )}
+                </div>
               </div>
+            )}
+          </div>
+
+          {/* Font Size Zoom + Aspect Ratio */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {/* Font Zoom */}
+            <div
+              className="p-2 rounded-xl border flex items-center gap-2"
+              style={{
+                backgroundColor: theme.pageBg,
+                borderColor: theme.surfaceBorder,
+              }}
+            >
+              <span
+                className="font-bold text-[11px] shrink-0"
+                style={{ color: theme.accent }}
+              >
+                حجم الخط
+              </span>
+              <button
+                type="button"
+                disabled={generatingVideo}
+                onClick={() =>
+                  setTextScale((s) =>
+                    Math.max(0.6, Number((s - 0.1).toFixed(2))),
+                  )
+                }
+                className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer shrink-0"
+                style={{ borderColor: theme.surfaceBorder }}
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <input
+                type="range"
+                min={0.6}
+                max={1.5}
+                step={0.05}
+                disabled={generatingVideo}
+                value={textScale}
+                onChange={(e) => setTextScale(Number(e.target.value))}
+                className="flex-1 min-w-0 accent-[#3B5226] cursor-pointer"
+              />
+              <button
+                type="button"
+                disabled={generatingVideo}
+                onClick={() =>
+                  setTextScale((s) =>
+                    Math.min(1.5, Number((s + 0.1).toFixed(2))),
+                  )
+                }
+                className="w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer shrink-0"
+                style={{ borderColor: theme.surfaceBorder }}
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
             </div>
 
-            {/* Action Buttons */}
-            <div className="pt-2 space-y-2">
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={loadingVerses || generatingVideo}
-                  onClick={handleDownloadImage}
-                  className="py-2.5 px-3 rounded-xl border font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+            {/* Standard Ratios + Platform Labels */}
+            <div className="grid grid-cols-5 gap-1">
+              {STUDIO_PLATFORM_SIZES.map((sz) => {
+                const active = aspect === sz.id;
+                return (
+                  <button
+                    key={sz.id}
+                    type="button"
+                    disabled={generatingVideo}
+                    onClick={() => setAspect(sz.id)}
+                    title={`${sz.ratioLabel} - ${sz.platformAr}`}
+                    className="h-full min-h-[40px] px-1 py-1 rounded-xl border flex flex-col items-center justify-center leading-tight cursor-pointer"
+                    style={{
+                      backgroundColor: active ? theme.accent : theme.pageBg,
+                      color: active ? theme.pageBg : theme.uiText,
+                      borderColor: active ? theme.accent : theme.surfaceBorder,
+                    }}
+                  >
+                    <span className="font-bold text-[11px] sm:text-xs">
+                      {sz.ratioLabel}
+                    </span>
+                    <span
+                      className="text-[9px] font-semibold truncate max-w-full"
+                      style={{
+                        opacity: active ? 0.92 : 0.72,
+                      }}
+                    >
+                      {sz.platformAr}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* PHOTO GALLERY SECTION (Shown when Photo is selected at top) */}
+          {studioKind === 'photo' && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPhotoStyleKind('gallery')}
+                    className="px-2.5 py-1 rounded-lg border font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                    style={{
+                      backgroundColor:
+                        photoStyleKind === 'gallery'
+                          ? theme.accent
+                          : theme.pageBg,
+                      color:
+                        photoStyleKind === 'gallery'
+                          ? theme.pageBg
+                          : theme.uiText,
+                      borderColor:
+                        photoStyleKind === 'gallery'
+                          ? theme.accent
+                          : theme.surfaceBorder,
+                    }}
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>صور</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPhotoStyleKind('classic')}
+                    className="px-2.5 py-1 rounded-lg border font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                    style={{
+                      backgroundColor:
+                        photoStyleKind === 'classic'
+                          ? theme.accent
+                          : theme.pageBg,
+                      color:
+                        photoStyleKind === 'classic'
+                          ? theme.pageBg
+                          : theme.uiText,
+                      borderColor:
+                        photoStyleKind === 'classic'
+                          ? theme.accent
+                          : theme.surfaceBorder,
+                    }}
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    <span>ألوان المصحف</span>
+                  </button>
+                </div>
+
+                <label
+                  className="px-2.5 py-1 rounded-lg border font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
                   style={{
                     backgroundColor: theme.pageBg,
-                    borderColor: theme.goldAccent,
+                    borderColor: customPhotoUrl
+                      ? theme.goldAccent
+                      : theme.surfaceBorder,
                     color: theme.accent,
                   }}
                 >
-                  <ImageIcon className="w-4 h-4" />
-                  <span>حفظ صورة PNG</span>
-                </button>
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>تحميل من الجهاز</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleUploadCustomPhoto}
+                    className="hidden"
+                  />
+                </label>
+              </div>
 
-                <button
-                  type="button"
-                  disabled={loadingVerses || generatingVideo}
-                  onClick={handleShareImage}
-                  className="py-2.5 px-3 rounded-xl border font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              {photoStyleKind === 'gallery' ? (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {STUDIO_PHOTO_BACKGROUNDS.map((photo) => {
+                    const active =
+                      !customPhotoUrl && selectedPhotoId === photo.id;
+                    return (
+                      <button
+                        key={photo.id}
+                        type="button"
+                        onClick={() => {
+                          if (customPhotoUrl) {
+                            URL.revokeObjectURL(customPhotoUrl);
+                            setCustomPhotoUrl(null);
+                          }
+                          setSelectedPhotoId(photo.id);
+                        }}
+                        className="group relative h-16 sm:h-20 rounded-xl border-2 overflow-hidden text-right cursor-pointer transition-transform hover:scale-[1.02]"
+                        style={{
+                          background: `linear-gradient(135deg, ${photo.fallbackGrad[0]}, ${photo.fallbackGrad[1]})`,
+                          borderColor: active
+                            ? theme.goldAccent
+                            : theme.surfaceBorder,
+                          boxShadow: active
+                            ? `0 0 0 2px ${theme.accent}`
+                            : 'none',
+                        }}
+                      >
+                        {!brokenThumbs[photo.id] && (
+                          <img
+                            src={photo.imageUrl}
+                            alt={photo.nameAr}
+                            loading="lazy"
+                            crossOrigin="anonymous"
+                            onError={() =>
+                              setBrokenThumbs((prev) => ({
+                                ...prev,
+                                [photo.id]: true,
+                              }))
+                            }
+                            className="absolute inset-0 w-full h-full object-cover"
+                          />
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
+                        <span className="relative z-10 h-full w-full p-1.5 flex items-end text-[10px] font-bold text-white leading-tight line-clamp-2">
+                          {photo.nameAr}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  {classicPalettes.map((p) => {
+                    const active = paletteId === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setPaletteId(p.id)}
+                        className="px-3 py-2.5 rounded-xl border font-bold text-[11px] flex items-center gap-2 cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? theme.ayahHighlight
+                            : theme.pageBg,
+                          borderColor: active
+                            ? theme.accent
+                            : theme.surfaceBorder,
+                        }}
+                      >
+                        <span
+                          className="w-5 h-5 rounded-full border shrink-0"
+                          style={{
+                            background: `linear-gradient(135deg, ${p.bg1}, ${p.bg2})`,
+                            borderColor: p.gold,
+                          }}
+                        />
+                        <span className="truncate">{p.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* VIDEO GALLERY SECTION (Shown when Video is selected at top) */}
+          {studioKind === 'video' && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <select
+                  value={studioReciterId}
+                  disabled={generatingVideo}
+                  onChange={(e) => setStudioReciterId(e.target.value)}
+                  className="flex-1 min-w-[160px] h-8 px-2.5 rounded-xl border font-bold text-[11px]"
                   style={{
                     backgroundColor: theme.pageBg,
                     borderColor: theme.surfaceBorder,
                     color: theme.uiText,
                   }}
                 >
-                  <Share2 className="w-4 h-4" />
-                  <span>مشاركة الصورة</span>
+                  {RECITERS.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      القارئ: {r.nameAr}
+                    </option>
+                  ))}
+                </select>
+
+                <label
+                  className="h-8 px-2.5 rounded-xl border font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor: theme.pageBg,
+                    borderColor: customVideoUrl
+                      ? theme.goldAccent
+                      : theme.surfaceBorder,
+                    color: theme.accent,
+                  }}
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>فيديو من الجهاز</span>
+                  <input
+                    type="file"
+                    accept="video/*"
+                    disabled={generatingVideo}
+                    onChange={handleUploadCustomVideo}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {/* Video Background Type Switcher: مشاهد حية | صور متحركة */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={generatingVideo}
+                  onClick={() => {
+                    if (customVideoUrl) {
+                      URL.revokeObjectURL(customVideoUrl);
+                      setCustomVideoUrl(null);
+                    }
+                    setVideoBgKind('scenes');
+                  }}
+                  className="px-2.5 py-1 rounded-lg border font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      !customVideoUrl && videoBgKind === 'scenes'
+                        ? theme.accent
+                        : theme.pageBg,
+                    color:
+                      !customVideoUrl && videoBgKind === 'scenes'
+                        ? theme.pageBg
+                        : theme.uiText,
+                    borderColor:
+                      !customVideoUrl && videoBgKind === 'scenes'
+                        ? theme.accent
+                        : theme.surfaceBorder,
+                  }}
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  <span>مشاهد حية</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={generatingVideo}
+                  onClick={() => {
+                    if (customVideoUrl) {
+                      URL.revokeObjectURL(customVideoUrl);
+                      setCustomVideoUrl(null);
+                    }
+                    setVideoBgKind('animated-photo');
+                  }}
+                  className="px-2.5 py-1 rounded-lg border font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      !customVideoUrl && videoBgKind === 'animated-photo'
+                        ? theme.accent
+                        : theme.pageBg,
+                    color:
+                      !customVideoUrl && videoBgKind === 'animated-photo'
+                        ? theme.pageBg
+                        : theme.uiText,
+                    borderColor:
+                      !customVideoUrl && videoBgKind === 'animated-photo'
+                        ? theme.accent
+                        : theme.surfaceBorder,
+                  }}
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>صور متحركة</span>
                 </button>
               </div>
 
-              {!generatingVideo ? (
-                <button
-                  type="button"
-                  disabled={loadingVerses || verses.length === 0}
-                  onClick={handleGenerateVideo}
-                  className="w-full py-3 px-4 rounded-xl font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shadow-md"
-                  style={{
-                    backgroundColor: theme.accent,
-                    color: theme.pageBg,
-                  }}
-                >
-                  <Film className="w-4 h-4" />
-                  <span>إنشاء وتحميل فيديو التلاوة بصوت القارئ</span>
-                </button>
+              {videoBgKind === 'scenes' ? (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {STUDIO_VIDEO_SCENES.map((scene) => {
+                    const active =
+                      !customVideoUrl && selectedVideoId === scene.id;
+                    return (
+                      <button
+                        key={scene.id}
+                        type="button"
+                        disabled={generatingVideo}
+                        onClick={() => {
+                          if (customVideoUrl) {
+                            URL.revokeObjectURL(customVideoUrl);
+                            setCustomVideoUrl(null);
+                          }
+                          setSelectedVideoId(scene.id);
+                        }}
+                        className="group relative h-16 sm:h-20 rounded-xl border-2 overflow-hidden text-right cursor-pointer transition-transform hover:scale-[1.02]"
+                        style={{
+                          background: `linear-gradient(160deg, ${scene.grad[0]}, ${scene.grad[1]} 55%, ${scene.grad[2]})`,
+                          borderColor: active
+                            ? theme.goldAccent
+                            : theme.surfaceBorder,
+                          boxShadow: active
+                            ? `0 0 0 2px ${theme.accent}`
+                            : 'none',
+                        }}
+                      >
+                        <div
+                          className="absolute -top-4 -left-4 w-16 h-16 rounded-full opacity-35 blur-md"
+                          style={{ backgroundColor: scene.particleColor }}
+                        />
+                        <div
+                          className="absolute bottom-0 inset-x-0 h-5 opacity-45"
+                          style={{ backgroundColor: scene.accentColor }}
+                        />
+                        <div className="relative z-10 h-full w-full p-2 flex flex-col justify-between text-right">
+                          <span
+                            className="self-start px-1.5 py-0.5 rounded text-[9px] font-bold"
+                            style={{
+                              backgroundColor: 'rgba(0,0,0,0.42)',
+                              color: scene.goldColor,
+                            }}
+                          >
+                            {scene.categoryAr}
+                          </span>
+                          <span className="text-[11px] font-bold text-white leading-tight truncate drop-shadow">
+                            {scene.nameAr}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={stopRecordingEarly}
-                  className="w-full py-3 px-4 rounded-xl font-bold inline-flex items-center justify-center gap-2 cursor-pointer border-2"
-                  style={{
-                    backgroundColor: '#7F1D1D',
-                    borderColor: theme.goldAccent,
-                    color: '#FEF2F2',
-                  }}
-                >
-                  <Square className="w-4 h-4 fill-current" />
-                  <span>إيقاف تسجيل الفيديو ({videoProgressText})</span>
-                </button>
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {STUDIO_PHOTO_BACKGROUNDS.map((photo) => {
+                    const active =
+                      !customVideoUrl && selectedPhotoId === photo.id;
+                    return (
+                      <button
+                        key={photo.id}
+                        type="button"
+                        disabled={generatingVideo}
+                        onClick={() => {
+                          if (customVideoUrl) {
+                            URL.revokeObjectURL(customVideoUrl);
+                            setCustomVideoUrl(null);
+                          }
+                          if (customPhotoUrl) {
+                            URL.revokeObjectURL(customPhotoUrl);
+                            setCustomPhotoUrl(null);
+                          }
+                          setSelectedPhotoId(photo.id);
+                        }}
+                        className="group relative h-16 sm:h-20 rounded-xl border-2 overflow-hidden text-right cursor-pointer transition-transform hover:scale-[1.02]"
+                        style={{
+                          background: `linear-gradient(135deg, ${photo.fallbackGrad[0]}, ${photo.fallbackGrad[1]})`,
+                          borderColor: active
+                            ? theme.goldAccent
+                            : theme.surfaceBorder,
+                          boxShadow: active
+                            ? `0 0 0 2px ${theme.accent}`
+                            : 'none',
+                        }}
+                      >
+                        {!brokenThumbs[photo.id] && (
+                          <img
+                            src={photo.imageUrl}
+                            alt={photo.nameAr}
+                            loading="lazy"
+                            crossOrigin="anonymous"
+                            onError={() =>
+                              setBrokenThumbs((prev) => ({
+                                ...prev,
+                                [photo.id]: true,
+                              }))
+                            }
+                            className="absolute inset-0 w-full h-full object-cover"
+                          />
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
+                        <span className="relative z-10 h-full w-full p-1.5 flex items-end text-[10px] font-bold text-white leading-tight line-clamp-2">
+                          {photo.nameAr}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
 
               {errorMsg && (
@@ -911,62 +1650,107 @@ export const VerseStudioModal: React.FC<VerseStudioModalProps> = ({
                   {errorMsg}
                 </div>
               )}
-
-              {videoUrl && (
-                <div
-                  className="p-3 rounded-xl border space-y-2"
-                  style={{
-                    backgroundColor: theme.pageBg,
-                    borderColor: theme.goldAccent,
-                  }}
-                >
-                  <div className="font-bold flex items-center justify-between">
-                    <span style={{ color: theme.accent }}>
-                      فيديو التلاوة جاهز للتحميل:
-                    </span>
-                    <a
-                      href={videoUrl}
-                      download={`zahid-mushaf-${surahId}-${fromVerse}-${toVerse}.${videoExt}`}
-                      className="px-3 py-1 rounded-lg font-bold inline-flex items-center gap-1"
-                      style={{
-                        backgroundColor: theme.accent,
-                        color: theme.pageBg,
-                      }}
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>تنزيل الفيديو</span>
-                    </a>
-                  </div>
-                  <video
-                    src={videoUrl}
-                    controls
-                    className="w-full max-h-48 rounded-lg bg-black"
-                  />
-                </div>
-              )}
             </div>
-          </div>
+          )}
+        </div>
 
-          {/* Live Canvas Preview Column */}
-          <div
-            className="rounded-2xl border p-3 flex flex-col items-center justify-center min-h-[300px]"
-            style={{
-              backgroundColor: theme.pageBg,
-              borderColor: theme.surfaceBorder,
-            }}
-          >
-            {loadingVerses ? (
-              <div className="flex flex-col items-center gap-2 text-xs" style={{ color: theme.mutedText }}>
-                <Loader2 className="w-6 h-6 animate-spin" style={{ color: theme.accent }} />
-                <span>جاري تجهيز الآيات...</span>
-              </div>
-            ) : (
-              <canvas
-                ref={canvasRef}
-                className="max-w-full max-h-[58vh] rounded-xl shadow-lg object-contain"
+        {/* STICKY BOTTOM EXPORT BAR */}
+        <div
+          className="px-3 py-2.5 border-t shrink-0 space-y-2"
+          style={{
+            borderColor: theme.surfaceBorder,
+            backgroundColor: theme.pageBg,
+          }}
+        >
+          {studioKind === 'video' && videoUrl && (
+            <div
+              className="p-2 rounded-xl border flex items-center justify-between gap-2 text-xs"
+              style={{
+                backgroundColor: theme.surfaceBg,
+                borderColor: theme.goldAccent,
+              }}
+            >
+              <video
+                src={videoUrl}
+                controls
+                className="w-20 h-14 rounded-lg bg-black object-cover shrink-0"
               />
-            )}
-          </div>
+              <span className="font-bold truncate" style={{ color: theme.accent }}>
+                تم إنشاء وتحميل الفيديو ({videoExt.toUpperCase()})
+              </span>
+              <a
+                href={videoUrl}
+                download={`zahid-studio-${surahId}-${fromVerse}-${toVerse}.${videoExt}`}
+                className="px-3 py-1.5 rounded-lg font-bold inline-flex items-center gap-1 shrink-0"
+                style={{
+                  backgroundColor: theme.accent,
+                  color: theme.pageBg,
+                }}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>تنزيل مرة أخرى</span>
+              </a>
+            </div>
+          )}
+          {studioKind === 'photo' ? (
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                disabled={loadingVerses}
+                onClick={handleDownloadImage}
+                className="py-2.5 px-3 rounded-xl font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-sm"
+                style={{
+                  backgroundColor: theme.accent,
+                  color: theme.pageBg,
+                }}
+              >
+                <Download className="w-4 h-4" />
+                <span>حفظ الصورة</span>
+              </button>
+              <button
+                type="button"
+                disabled={loadingVerses}
+                onClick={handleShareImage}
+                className="py-2.5 px-3 rounded-xl border font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                style={{
+                  backgroundColor: theme.surfaceBg,
+                  borderColor: theme.goldAccent,
+                  color: theme.accent,
+                }}
+              >
+                <Share2 className="w-4 h-4" />
+                <span>مشاركة</span>
+              </button>
+            </div>
+          ) : !generatingVideo ? (
+            <button
+              type="button"
+              disabled={loadingVerses || verses.length === 0}
+              onClick={handleGenerateVideo}
+              className="w-full py-2.5 px-4 rounded-xl font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shadow-md"
+              style={{
+                backgroundColor: theme.accent,
+                color: theme.pageBg,
+              }}
+            >
+              <Film className="w-4 h-4" />
+              <span>تحميل الفيديو بصوت القارئ</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={stopRecordingEarly}
+              className="w-full py-2.5 px-4 rounded-xl font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer border-2"
+              style={{
+                backgroundColor: '#7F1D1D',
+                borderColor: theme.goldAccent,
+                color: '#FEF2F2',
+              }}
+            >
+              <Square className="w-4 h-4 fill-current" />
+              <span>إيقاف التجهيز ({videoProgressText})</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

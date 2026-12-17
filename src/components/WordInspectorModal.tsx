@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, BookOpen, Compass, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, Compass, X } from 'lucide-react';
 import { SURAHS, toArabicIndicDigits } from '../data/quranFallback';
 import {
   fetchAyahTafsir,
@@ -129,7 +129,7 @@ export const WordInspectorModal: React.FC<WordInspectorModalProps> = ({
               className="text-sm sm:text-base font-bold flex items-center gap-1.5 truncate"
               style={{ color: theme.accent }}
             >
-              <Sparkles className="w-4 h-4 shrink-0" />
+              <Compass className="w-4 h-4 shrink-0" />
               <span>غريب الكلمة وبيانها ومواضعها</span>
             </h3>
             <p className="text-[11px]" style={{ color: theme.mutedText }}>

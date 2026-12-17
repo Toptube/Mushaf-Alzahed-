@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ArrowDown,
+  AudioLines,
   Award,
   BookOpen,
   Check,
@@ -14,7 +15,6 @@ import {
   Moon,
   Palette,
   RotateCcw,
-  Sparkles,
   Sun,
   Type,
   Volume2,
@@ -58,6 +58,7 @@ interface ThemeLabDrawerProps {
   onOpenHifzKhatmah: () => void;
   onOpenStudio: () => void;
   onOpenMutashabihat: () => void;
+  onOpenTajweedRules: () => void;
   onOpenAbout: () => void;
 }
 
@@ -74,6 +75,7 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
   onOpenHifzKhatmah,
   onOpenStudio,
   onOpenMutashabihat,
+  onOpenTajweedRules,
   onOpenAbout,
 }) => {
   const [tab, setTab] = useState<'appearance' | 'fonts' | 'audio' | 'offline'>(
@@ -326,7 +328,7 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
                     }}
                   >
                     <Film className="w-3.5 h-3.5 shrink-0" />
-                    <span>استوديو الفيديو</span>
+                    <span>استوديو الزاهد</span>
                   </button>
                   <button
                     type="button"
@@ -345,6 +347,23 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
                     <span>المتشابهات</span>
                   </button>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenTajweedRules();
+                  }}
+                  className="w-full p-2 rounded-xl border flex items-center justify-center gap-1.5 text-[11px] font-bold cursor-pointer"
+                  style={{
+                    backgroundColor: theme.pageBg,
+                    borderColor: theme.surfaceBorder,
+                    color: theme.accent,
+                  }}
+                >
+                  <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                  <span>أحكام التلاوة والتجويد وعلامات الوقف والسجدات</span>
+                </button>
               </div>
 
               {/* Architectural Themes (Filtered by Enabled Themes + Light/Dark) */}
@@ -460,7 +479,7 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
                   >
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-bold flex items-center gap-1.5" style={{ color: theme.accent }}>
-                        <Sparkles className="w-3.5 h-3.5" />
+                        <Palette className="w-3.5 h-3.5" />
                         <span>صمّم ألوان ثيمك الخاص</span>
                       </span>
                       <button
@@ -1087,7 +1106,7 @@ export const ThemeLabDrawer: React.FC<ThemeLabDrawerProps> = ({
 
                 <label className="flex items-center justify-between gap-3 cursor-pointer">
                   <span className="inline-flex items-center gap-2">
-                    <Sparkles className="w-3.5 h-3.5" style={{ color: theme.goldAccent }} />
+                    <AudioLines className="w-3.5 h-3.5" style={{ color: theme.goldAccent }} />
                     <span>تظليل الكلمة لحظياً مع التلاوة</span>
                   </span>
                   <input

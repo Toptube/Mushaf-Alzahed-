@@ -4,6 +4,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Film,
   Pause,
   Play,
   Repeat,
@@ -245,6 +246,7 @@ interface MiniAudioBarProps {
   audioLoop?: AudioLoopRange | null;
   onClearLoop?: () => void;
   onOpenHifzKhatmah?: () => void;
+  onOpenStudio?: () => void;
   onChangeReciter: (id: string) => void;
   onCycleSpeed: () => void;
   onToggleRepeat: () => void;
@@ -267,6 +269,7 @@ export const MiniAudioBar: React.FC<MiniAudioBarProps> = ({
   audioLoop,
   onClearLoop,
   onOpenHifzKhatmah,
+  onOpenStudio,
   onChangeReciter,
   onCycleSpeed,
   onToggleRepeat,
@@ -353,6 +356,21 @@ export const MiniAudioBar: React.FC<MiniAudioBarProps> = ({
           </select>
 
           <div className="flex items-center gap-1 shrink-0">
+            {onOpenStudio && (
+              <button
+                type="button"
+                onClick={onOpenStudio}
+                title="استوديو الزاهد"
+                className="w-6 h-6 rounded-full border flex items-center justify-center cursor-pointer"
+                style={{
+                  backgroundColor: theme.pageBg,
+                  borderColor: theme.surfaceBorder,
+                  color: theme.accent,
+                }}
+              >
+                <Film className="w-3.5 h-3.5" />
+              </button>
+            )}
             {onOpenHifzKhatmah && (
               <button
                 type="button"

@@ -35,6 +35,7 @@ interface MushafFlipBook3DProps {
   onInspectWord?: (word: QuranWord, verse: QuranVerse) => void;
   onOpenMutashabihat?: (verse: QuranVerse) => void;
   onOpenStudio?: (verse: QuranVerse) => void;
+  onOpenTajweedRules?: (tab?: 'tajweed' | 'waqf' | 'sajdah') => void;
   onCycleAutoScroll?: () => void;
   onResetRiwayah?: () => void;
   onNextSpread: () => void;
@@ -82,6 +83,7 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
   onInspectWord,
   onOpenMutashabihat,
   onOpenStudio,
+  onOpenTajweedRules,
   onCycleAutoScroll,
   onResetRiwayah,
   onNextSpread,
@@ -502,6 +504,7 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
                 onInspectWord={onInspectWord}
                 onOpenMutashabihat={onOpenMutashabihat}
                 onOpenStudio={onOpenStudio}
+                onOpenTajweedRules={onOpenTajweedRules}
                 onCycleAutoScroll={onCycleAutoScroll}
                 onResetRiwayah={onResetRiwayah}
                 onOpenSearch={onOpenSearch}
@@ -580,6 +583,7 @@ export const MushafFlipBook3D: React.FC<MushafFlipBook3DProps> = ({
                 onInspectWord={onInspectWord}
                 onOpenMutashabihat={onOpenMutashabihat}
                 onOpenStudio={onOpenStudio}
+                onOpenTajweedRules={onOpenTajweedRules}
                 onCycleAutoScroll={onCycleAutoScroll}
                 onResetRiwayah={onResetRiwayah}
                 onOpenSearch={onOpenSearch}

@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
+  Film,
   Search,
   ZoomIn,
   ZoomOut,
@@ -32,6 +33,7 @@ interface MushafPageFrameProps {
   onOpenSearch?: () => void;
   onOpenJuz?: () => void;
   onOpenMenu?: () => void;
+  onOpenStudio?: () => void;
   onPrevPage?: () => void;
   onNextPage?: () => void;
   onToggleFocus?: () => void;
@@ -304,7 +306,8 @@ export const MushafPageFrame: React.FC<MushafPageFrameProps> = ({
   hideFooterControls = false,
   onOpenSearch,
   onOpenJuz,
-  onOpenMenu,
+  onOpenMenu: _onOpenMenu,
+  onOpenStudio,
   onPrevPage,
   onNextPage,
   onToggleFocus,
@@ -619,6 +622,21 @@ export const MushafPageFrame: React.FC<MushafPageFrameProps> = ({
                 {autoScrollSpeed > 0 && <span>{toArabicIndicDigits(autoScrollSpeed)}×</span>}
               </button>
             )}
+            {!pureFocusMode && onOpenStudio && (
+              <button
+                type="button"
+                onClick={onOpenStudio}
+                title="استوديو الزاهد"
+                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border flex items-center justify-center cursor-pointer"
+                style={{
+                  backgroundColor: theme.pageBg,
+                  borderColor: theme.goldAccent,
+                  color: theme.accent,
+                }}
+              >
+                <Film className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           <button
@@ -823,9 +841,61 @@ export const AyahRosette: React.FC<{
   );
 };
 
-export const TajweedLegendBar: React.FC<{ theme: MushafTheme }> = ({
-  theme,
-}) => {
+export const SajdahMarkGlyph: React.FC<{
+  theme: MushafTheme;
+  onClick?: (e: React.MouseEvent) => void;
+}> = ({ theme, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    title="موضع سجدة التلاوة (اضغط للتفصيل)"
+    className="inline-flex items-center justify-center w-[1.28em] h-[1.28em] mx-0.5 align-middle cursor-pointer transition-transform hover:scale-110"
+  >
+    <svg viewBox="0 0 32 32" className="w-full h-full" fill="none" aria-hidden="true">
+      <path
+        d="M7 27 V14 Q16 3 25 14 V27 Z"
+        fill={theme.ayahHighlight}
+        stroke={theme.goldAccent}
+        strokeWidth="2"
+      />
+      <circle cx="16" cy="17" r="2.6" fill={theme.accent} />
+      <path d="M5 27 H27" stroke={theme.accent} strokeWidth="2.2" />
+    </svg>
+  </button>
+);
+
+export const MutashabihMarkGlyph: React.FC<{
+  theme: MushafTheme;
+  onClick?: (e: React.MouseEvent) => void;
+}> = ({ theme, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    title="علامة متشابهات الحفاظ (اضغط للمقارنة)"
+    className="inline-flex items-center justify-center w-[1.18em] h-[1.18em] mx-0.5 align-middle cursor-pointer transition-transform hover:scale-110"
+  >
+    <svg viewBox="0 0 32 32" className="w-full h-full" fill="none" aria-hidden="true">
+      <polygon
+        points="11,5 17,16 11,27 5,16"
+        fill={theme.ayahHighlight}
+        stroke={theme.goldAccent}
+        strokeWidth="1.9"
+      />
+      <polygon
+        points="21,5 27,16 21,27 15,16"
+        fill={theme.ayahHighlight}
+        stroke={theme.accent}
+        strokeWidth="1.9"
+      />
+    </svg>
+  </button>
+);
+
+export const TajweedLegendBar: React.FC<{
+  theme: MushafTheme;
+  showTajweedColors?: boolean;
+  onOpenRules?: (tab: 'tajweed' | 'waqf' | 'sajdah') => void;
+}> = ({ theme, showTajweedColors = true, onOpenRules }) => {
   const rules = [
     { label: 'غنة وإخفاء', color: theme.isDark ? '#4ADE80' : '#15803D' },
     { label: 'قلقلة', color: theme.isDark ? '#38BDF8' : '#0369A1' },
@@ -836,21 +906,73 @@ export const TajweedLegendBar: React.FC<{ theme: MushafTheme }> = ({
 
   return (
     <div
-      className="mt-3 pt-2 border-t flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs"
+      className="mt-3 pt-2 border-t flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px]"
       style={{ borderColor: theme.surfaceBorder, color: theme.mutedText }}
     >
-      <span className="font-semibold" style={{ color: theme.accent }}>
-        أحكام التجويد:
-      </span>
-      {rules.map((r) => (
-        <span key={r.label} className="inline-flex items-center gap-1.5">
-          <span
-            className="w-2.5 h-2.5 rounded-sm inline-block shrink-0"
-            style={{ backgroundColor: r.color }}
+      {showTajweedColors && (
+        <>
+          <span className="font-bold" style={{ color: theme.accent }}>
+            أحكام التجويد:
+          </span>
+          {rules.map((r) => (
+            <span key={r.label} className="inline-flex items-center gap-1">
+              <span
+                className="w-2.5 h-2.5 rounded-sm inline-block shrink-0"
+                style={{ backgroundColor: r.color }}
+              />
+              <span>{r.label}</span>
+            </span>
+          ))}
+        </>
+      )}
+
+      {/* Marginal Quranic Symbol Key (Zero non-Quran text inside Ayahs) */}
+      <span className="inline-flex items-center gap-1">
+        <svg viewBox="0 0 32 32" className="w-3.5 h-3.5 shrink-0" fill="none">
+          <path
+            d="M7 27 V14 Q16 3 25 14 V27 Z"
+            fill={theme.ayahHighlight}
+            stroke={theme.goldAccent}
+            strokeWidth="2"
           />
-          <span>{r.label}</span>
-        </span>
-      ))}
+          <circle cx="16" cy="17" r="2.6" fill={theme.accent} />
+        </svg>
+        <span>سجدة تلاوة</span>
+      </span>
+
+      <span className="inline-flex items-center gap-1">
+        <svg viewBox="0 0 32 32" className="w-3.5 h-3.5 shrink-0" fill="none">
+          <polygon
+            points="11,5 17,16 11,27 5,16"
+            fill={theme.ayahHighlight}
+            stroke={theme.goldAccent}
+            strokeWidth="1.9"
+          />
+          <polygon
+            points="21,5 27,16 21,27 15,16"
+            fill={theme.ayahHighlight}
+            stroke={theme.accent}
+            strokeWidth="1.9"
+          />
+        </svg>
+        <span>علامة المتشابه</span>
+      </span>
+
+      {onOpenRules && (
+        <button
+          type="button"
+          onClick={() => onOpenRules('tajweed')}
+          className="px-2 py-0.5 rounded-lg border font-bold cursor-pointer transition-opacity hover:opacity-90"
+          style={{
+            backgroundColor: theme.surfaceBg,
+            borderColor: theme.goldAccent,
+            color: theme.accent,
+          }}
+        >
+          أحكام التلاوة والوقفات
+        </button>
+      )}
     </div>
   );
 };
+
